@@ -20,7 +20,7 @@ const INVALID_PAGE_ERRORS = new Set([
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
     code:
-      error._tag === "HtmlRenderLocalImagesDeniedError"
+      error._tag === "HtmlRenderLocalImagesDeniedError" || error._tag === "HtmlRenderPolicyError"
         ? "capability_denied"
         : INVALID_PAGE_ERRORS.has(error._tag)
           ? "invalid_request"

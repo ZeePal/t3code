@@ -1833,16 +1833,23 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(false)
       : managedFolders.isScratchProject(projectId).pipe(Effect.orElseSucceed(() => false));
 
-  const assertPolicyThreadTarget = Effect.fn("OrchestratorMcpService.assertPolicyThreadTarget")(
-    function* (target: { readonly projectId: ProjectId; readonly worktreePath: string | null }) {
+  const assertPolicyProjectAllowed = Effect.fn("OrchestratorMcpService.assertPolicyProjectAllowed")(
+    function* (projectId: ProjectId) {
       if (mcpPolicy === undefined) return;
-      const project = yield* requireProject(target.projectId);
-      const isScratch = yield* isScratchProject(target.projectId);
+      const project = yield* requireProject(projectId);
+      const isScratch = yield* isScratchProject(projectId);
       yield* mcpPolicy.assertProjectAllowed({
-        projectId: target.projectId,
+        projectId,
         workspaceRoot: project.workspaceRoot,
         isScratch,
       });
+    },
+  );
+
+  const assertPolicyThreadTarget = Effect.fn("OrchestratorMcpService.assertPolicyThreadTarget")(
+    function* (target: { readonly projectId: ProjectId; readonly worktreePath: string | null }) {
+      if (mcpPolicy === undefined) return;
+      yield* assertPolicyProjectAllowed(target.projectId);
       if (target.worktreePath !== null) {
         yield* mcpPolicy.assertWorktreePathAllowed(target.worktreePath, serverConfig?.worktreesDir);
       }
@@ -1864,13 +1871,7 @@ const make = Effect.gen(function* () {
     if (recorded !== undefined) {
       return ThreadId.make(recorded);
     }
-    const records = yield* threadManagement
-      .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
-      .pipe(
-        Effect.map((r) => r.messages[0]?.senderThreadId ?? null),
-        Effect.orElseSucceed(() => null),
-      );
-    return records;
+    return null;
   });
 
   const isDescendantOf = Effect.fn("OrchestratorMcpService.isDescendantOf")(function* (
@@ -1913,6 +1914,41 @@ const make = Effect.gen(function* () {
       "capability_denied",
       `MCP policy restricts thread access to the caller and its descendant threads; thread '${targetThreadId}' is outside this caller's lineage.`,
     );
+  });
+
+  const assertPolicyScheduledTaskAllowed = Effect.fn(
+    "OrchestratorMcpService.assertPolicyScheduledTaskAllowed",
+  )(function* (
+    scope: McpInvocationScope,
+    task: Pick<ScheduledTask, "projectId" | "threadId" | "workspaceStrategy">,
+  ) {
+    if (mcpPolicy === undefined) return;
+    yield* assertPolicyProjectAllowed(task.projectId);
+    if (task.threadId !== null) {
+      yield* assertThreadInCallerLineage(scope, task.threadId);
+      const shell = yield* threadManagement
+        .getThreadShell(task.threadId)
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* failure(
+          "capability_denied",
+          `MCP policy could not verify bound thread '${task.threadId}' for scheduled task.`,
+        );
+      }
+      yield* assertPolicyThreadTarget(shell);
+    }
+    if (task.workspaceStrategy.type === "worktree") {
+      if (serverConfig === undefined) {
+        return yield* failure(
+          "capability_denied",
+          "MCP policy could not verify worktree location for scheduled task.",
+        );
+      }
+      yield* mcpPolicy.assertWorktreePathAllowed(
+        serverConfig.worktreesDir,
+        serverConfig.worktreesDir,
+      );
+    }
   });
 
   const requireCapability = (scope: McpInvocationScope) =>
@@ -3073,6 +3109,7 @@ const make = Effect.gen(function* () {
       const projectId = yield* resolveProjectTarget(scope, parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
+      yield* assertPolicyProjectAllowed(projectId);
       const bindToCurrentThread =
         input.bindToCurrentThread ??
         (parent !== undefined && parent.thread.projectId === projectId);
@@ -3100,6 +3137,20 @@ const make = Effect.gen(function* () {
               operation: "schedule-task",
             });
       const createdFrom = callerThread(scope);
+      const workspaceStrategy = yield* scheduledTaskWorkspaceStrategy(
+        bindToCurrentThread,
+        projectId,
+      );
+      if (
+        mcpPolicy !== undefined &&
+        workspaceStrategy.type === "worktree" &&
+        serverConfig !== undefined
+      ) {
+        yield* mcpPolicy.assertWorktreePathAllowed(
+          serverConfig.worktreesDir,
+          serverConfig.worktreesDir,
+        );
+      }
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -3112,7 +3163,7 @@ const make = Effect.gen(function* () {
           : bindToCurrentThread
             ? "continue"
             : "new_thread",
-        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
+        workspaceStrategy,
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
@@ -3149,6 +3200,9 @@ const make = Effect.gen(function* () {
       function* (scope, input) {
         const { parent } = yield* loadCaller(scope, []);
         const projectId = input.projectId ?? parent?.thread.projectId;
+        if (projectId !== undefined) {
+          yield* assertPolicyProjectAllowed(projectId);
+        }
         const { tasks } = yield* scheduledTasks
           .list()
           .pipe(
@@ -3156,19 +3210,21 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        const visibleTasks = yield* Effect.filter(
+          tasks.filter(
+            (task) =>
+              (projectId === undefined || task.projectId === projectId) &&
+              (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+          ),
+          (task) => assertPolicyScheduledTaskAllowed(scope, task).pipe(Effect.isSuccess),
+        );
         return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
-            )
-            .map((task) => {
-              const summary = scheduledTaskSummary(task, false);
-              if (input.scheduledTaskId !== undefined) return summary;
-              const { prompt: _prompt, ...row } = summary;
-              return row;
-            }),
+          tasks: visibleTasks.map((task) => {
+            const summary = scheduledTaskSummary(task, false);
+            if (input.scheduledTaskId !== undefined) return summary;
+            const { prompt: _prompt, ...row } = summary;
+            return row;
+          }),
         };
       },
     ),
@@ -3177,6 +3233,7 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* assertPolicyScheduledTaskAllowed(scope, existing);
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)
@@ -3241,6 +3298,11 @@ const make = Effect.gen(function* () {
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
         };
+        yield* assertPolicyScheduledTaskAllowed(scope, {
+          projectId: existing.projectId,
+          threadId,
+          workspaceStrategy,
+        });
         const { task } = yield* scheduledTasks
           .upsert(upsertInput)
           .pipe(
@@ -3256,6 +3318,7 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        yield* assertPolicyScheduledTaskAllowed(scope, existing);
         yield* scheduledTasks
           .delete({ id: existing.id })
           .pipe(
@@ -4233,7 +4296,9 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              mcpPolicy?.recordLaunchedThread(threadId, scope.thread.threadId);
+              if (mcpPolicy !== undefined) {
+                yield* mcpPolicy.recordLaunchedThread(threadId, scope.thread.threadId);
+              }
               // A receipt can appear after target resolution; use the committed thread's selection.
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
@@ -4363,6 +4428,9 @@ const make = Effect.gen(function* () {
       if (!input.allProjects && input.projectId !== undefined) {
         yield* requireProject(input.projectId);
       }
+      if (!input.allProjects && projectId !== null) {
+        yield* assertPolicyProjectAllowed(projectId);
+      }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
       const archived = input.archived === true;
@@ -4382,6 +4450,7 @@ const make = Effect.gen(function* () {
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const unfiltered =
+        mcpPolicy === undefined &&
         !archived &&
         threadId === undefined &&
         input.includeSubagents !== false &&
@@ -4435,7 +4504,7 @@ const make = Effect.gen(function* () {
       } else {
         const titleContains =
           input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
-        const candidates = listing
+        const rawCandidates = listing
           .filter(
             (thread) =>
               input.settled === undefined || threadSettlement(thread).settled === input.settled,
@@ -4450,13 +4519,29 @@ const make = Effect.gen(function* () {
               input.snoozed !== true ||
               (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs),
           );
-        if (statuses === null && input.snoozed === undefined) {
+        const candidates =
+          mcpPolicy === undefined
+            ? rawCandidates
+            : yield* Effect.filter(rawCandidates, (thread) =>
+                assertThreadInCallerLineage(scope, thread.id).pipe(
+                  Effect.andThen(assertPolicyProjectAllowed(thread.projectId)),
+                  Effect.isSuccess,
+                ),
+              );
+        if (mcpPolicy === undefined && statuses === null && input.snoozed === undefined) {
           total = candidates.length;
           counted = candidates.slice(cursor, cursor + limit);
           page = yield* shellsOf(counted);
         } else {
-          // Status and snooze state are derived from the shell.
-          const filtered = (yield* shellsOf(candidates))
+          // Status, snooze state, and worktree containment are derived from the shell.
+          const loaded = yield* shellsOf(candidates);
+          const policyAllowed =
+            mcpPolicy === undefined
+              ? loaded
+              : yield* Effect.filter(loaded, (shell) =>
+                  assertPolicyThreadTarget(shell).pipe(Effect.isSuccess),
+                );
+          const filtered = policyAllowed
             .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
             .filter(
               (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
@@ -4856,7 +4941,9 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
+      yield* assertThreadInCallerLineage(scope, input.threadId);
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      yield* assertPolicyThreadTarget(target.thread);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       const key = yield* requestKey(input.clientRequestId);

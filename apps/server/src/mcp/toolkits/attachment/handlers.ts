@@ -126,6 +126,9 @@ export const layer = McpToolAccess.toLayer(
               input.attachments.every(Claims.attachmentIsPendingUpload)
                 ? { messageIds: [] }
                 : undefined,
+              {
+                allowDirectParent: true,
+              },
             );
             yield* assertSendableThread(projection.thread, caller?.id);
             if (projection.thread.archivedAt !== null)
