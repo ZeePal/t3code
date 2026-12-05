@@ -76,6 +76,14 @@ describe("storage cleanup settings", () => {
   });
 });
 
+describe("ClientSettings terminal copy on selection", () => {
+  it("defaults copy on selection to disabled", () => {
+    expect(decodeClientSettings({}).terminalCopyOnSelection).toBe(false);
+    expect(decodeClientSettings({ terminalCopyOnSelection: true }).terminalCopyOnSelection).toBe(
+      true,
+    );
+  });
+});
 describe("ServerSettings secret providers", () => {
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({
