@@ -73,6 +73,32 @@ const lanFlag = Flag.Boolean("lan").pipe(
   ),
   Flag.optional,
 );
+const mcpPolicyFlag = Flag.String("mcp-policy").pipe(
+  Flag.withDescription(
+    "Path to owner-managed MCP policy JSON file (equivalent to T3CODE_MCP_POLICY_PATH). Missing or empty disables all built-in MCP tools.",
+  ),
+  Flag.optional,
+);
+const mcpHostFlag = Flag.String("mcp-host").pipe(
+  Flag.withDescription(
+    "Bind a dedicated MCP-only HTTP listener on this host/interface (equivalent to T3CODE_MCP_HOST).",
+  ),
+  Flag.optional,
+);
+const mcpPortFlag = Flag.Int("mcp-port").pipe(
+  Flag.withSchema(PortFlagSchema),
+  Flag.withDescription(
+    "Port for the dedicated MCP-only HTTP listener (equivalent to T3CODE_MCP_PORT).",
+  ),
+  Flag.optional,
+);
+const mcpAdvertiseUrlFlag = Flag.String("mcp-advertise-url").pipe(
+  Flag.withSchema(Schema.URLFromString),
+  Flag.withDescription(
+    "Explicit MCP HTTP URL advertised to launched providers (equivalent to T3CODE_MCP_ADVERTISE_URL).",
+  ),
+  Flag.optional,
+);
 
 export const sharedServerCommandFlags = {
   mode: modeFlag,
@@ -93,4 +119,8 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
+  mcpPolicyPath: mcpPolicyFlag,
+  mcpHost: mcpHostFlag,
+  mcpPort: mcpPortFlag,
+  mcpAdvertiseUrl: mcpAdvertiseUrlFlag,
 } as const;

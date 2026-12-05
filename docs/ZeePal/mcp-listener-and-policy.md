@@ -1,0 +1,48 @@
+# MCP Listener & Policy
+
+## Dedicated MCP-Only HTTP Listener
+
+Exposes T3 Code's `/mcp` endpoint on a separate bindable HTTP listener without exposing the main web/WebSocket control plane (for isolated VMs/containers over a link-local bridge).
+
+- Configured via `--mcp-host`, `--mcp-port`, `--mcp-advertise-url`, or `listener` in `mcp-policy.json`.
+- Shares route services once across the main and dedicated MCP routers.
+
+## Default-Deny Policy (`mcp-policy.json`)
+
+Loaded from `<stateDir>/mcp-policy.json` (e.g. `~/.t3/userdata/mcp-policy.json`, or `~/.t3/dev/mcp-policy.json` in dev; override via `--mcp-policy` / `T3CODE_MCP_POLICY_PATH`). Missing or empty files default to deny-all; invalid JSON, unknown keys, or unknown tool names fail startup.
+
+Supported fields:
+
+- `version`: `1`
+- `allowTools`: explicit list of built-in T3 MCP tool names (hidden and enforced pre-handler)
+- `allowedWorkspaceRoots` / `allowedWorktreeRoots`: root paths (`~` expanded)
+- `allowedProjectIds`: optional explicit project ID allowlist
+- `allowScratch`: allow targeting scratch projects (default `false`)
+- `allowOAuth`, `allowPeerLinks`, `allowEvents`: default `false`
+- `listener`: `{ host, port, advertiseUrl }`
+
+### Example `mcp-policy.json`
+
+```json
+{
+  "version": 1,
+  "allowTools": [
+    "orchestrator_capabilities",
+    "delegate_task",
+    "task_status",
+    "task_cancel",
+    "create_threads",
+    "t3_thread_launch",
+    "t3_thread_read",
+    "t3_thread_send",
+    "t3_worktree_handoff"
+  ],
+  "allowedWorkspaceRoots": ["~/git"],
+  "allowedWorktreeRoots": ["~/.t3/worktrees"],
+  "listener": {
+    "host": "169.254.100.1",
+    "port": 4100,
+    "advertiseUrl": "http://169.254.100.1:4100/mcp"
+  }
+}
+```

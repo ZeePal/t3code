@@ -54,7 +54,9 @@ import {
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpPolicy from "../../McpPolicy.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -417,6 +419,16 @@ const launchesThread = McpToolAccess.startsThreads(
           message:
             "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
         });
+      const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+      const serverConfig = Option.getOrUndefined(
+        yield* Effect.serviceOption(ServerConfig.ServerConfig),
+      );
+      if (mcpPolicy !== undefined && input.scratch === true && !mcpPolicy.allowScratch) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "MCP policy does not allow targeting scratch projects.",
+        });
+      }
       const projectId =
         input.scratch === true
           ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -512,6 +524,28 @@ const launchesThread = McpToolAccess.startsThreads(
         }
       } else {
         workspaceStrategy = input.workspaceStrategy;
+      }
+      if (mcpPolicy !== undefined && project !== undefined) {
+        const isScratch = yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
+          Effect.flatMap((folders) => folders.isScratchProject(projectId)),
+          Effect.orElseSucceed(() => input.scratch === true),
+        );
+        yield* mcpPolicy.assertProjectAllowed({
+          projectId,
+          workspaceRoot: project.workspaceRoot,
+          isScratch,
+        });
+        if (workspaceStrategy?.type === "existing_worktree") {
+          yield* mcpPolicy.assertWorktreePathAllowed(
+            workspaceStrategy.worktreePath,
+            serverConfig?.worktreesDir,
+          );
+        } else if (workspaceStrategy?.type === "worktree" && serverConfig !== undefined) {
+          yield* mcpPolicy.assertWorktreePathAllowed(
+            serverConfig.worktreesDir,
+            serverConfig.worktreesDir,
+          );
+        }
       }
       const projectSettings =
         replaying || project === undefined
@@ -738,6 +772,9 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
+      if (mcpPolicy !== undefined && caller !== undefined) {
+        mcpPolicy.recordLaunchedThread(thread.id, caller.id);
+      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
