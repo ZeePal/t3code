@@ -7,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "../os-jank.ts";
@@ -179,7 +180,17 @@ export interface McpPolicyShape {
     worktreePath: string,
     managedWorktreesDir?: string,
   ) => Effect.Effect<void, OrchestratorMcpFailure>;
-  readonly recordLaunchedThread: (childThreadId: string, parentThreadId: string) => void;
+  readonly assertWorkspacePathAllowed: (
+    workspacePath: string,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
+  readonly assertHostReadPathAllowed: (
+    filePath: string,
+    extraAllowedRoots?: ReadonlyArray<string>,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
+  readonly recordLaunchedThread: (
+    childThreadId: string,
+    parentThreadId: string,
+  ) => Effect.Effect<void>;
   readonly getLaunchedParent: (childThreadId: string) => string | undefined;
 }
 
@@ -188,9 +199,13 @@ export class McpPolicy extends Context.Service<McpPolicy, McpPolicyShape>()("t3/
 const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
+const isNotFoundError = (error: unknown): boolean =>
+  PlatformError.isPlatformError(error) && error.reason._tag === "NotFound";
+
 /**
  * Resolves `targetPath` to a canonical absolute path by resolving symlinks on the
  * deepest existing ancestor and appending any not-yet-created trailing segments.
+ * Fails closed on any realPath error other than NotFound (e.g. EACCES, ELOOP).
  */
 const resolveCanonicalPath = Effect.fn("McpPolicy.resolveCanonicalPath")(function* (
   targetPath: string,
@@ -198,7 +213,15 @@ const resolveCanonicalPath = Effect.fn("McpPolicy.resolveCanonicalPath")(functio
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const resolved = path.resolve(targetPath);
-  const direct = yield* fs.realPath(resolved).pipe(Effect.option);
+  const tryRealPath = (candidate: string) =>
+    fs.realPath(candidate).pipe(
+      Effect.asSome,
+      Effect.catchIf(isNotFoundError, () => Effect.succeed(Option.none<string>())),
+      Effect.mapError((error) =>
+        denied(`MCP policy could not resolve path '${targetPath}': ${error.message}`),
+      ),
+    );
+  const direct = yield* tryRealPath(resolved);
   if (Option.isSome(direct)) {
     return direct.value;
   }
@@ -207,11 +230,11 @@ const resolveCanonicalPath = Effect.fn("McpPolicy.resolveCanonicalPath")(functio
   while (true) {
     const parent = path.dirname(cursor);
     if (parent === cursor) {
-      return resolved;
+      return yield* denied(`MCP policy could not verify an existing ancestor for '${targetPath}'.`);
     }
     trailing.unshift(path.basename(cursor));
     cursor = parent;
-    const ancestor = yield* fs.realPath(cursor).pipe(Effect.option);
+    const ancestor = yield* tryRealPath(cursor);
     if (Option.isSome(ancestor)) {
       return path.resolve(ancestor.value, ...trailing);
     }
@@ -225,12 +248,19 @@ const isPathContainedIn = (path: Path.Path, root: string, candidate: string): bo
 };
 
 const canonicalizeRoots = Effect.fn("McpPolicy.canonicalizeRoots")(function* (
+  sourcePath: string | undefined,
   roots: ReadonlyArray<string>,
 ) {
   const resolved: Array<string> = [];
   for (const root of roots) {
     const expanded = yield* expandHomePath(root);
-    resolved.push(yield* resolveCanonicalPath(expanded));
+    resolved.push(
+      yield* resolveCanonicalPath(expanded).pipe(
+        Effect.mapError(
+          (error) => new McpPolicyError({ path: sourcePath ?? "<inline>", reason: error.message }),
+        ),
+      ),
+    );
   }
   return resolved;
 });
@@ -258,9 +288,49 @@ const validateListenerConfig = Effect.fn("McpPolicy.validateListenerConfig")(fun
   return { ...listener, advertiseUrl: parsed.toString() };
 });
 
+const MAX_LAUNCHED_PARENTS = 10_000;
+
+const LineageFileSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
+const decodeLineageFile = Schema.decodeUnknownEffect(LineageFileSchema);
+const encodeLineageFile = Schema.encodeEffect(LineageFileSchema);
+
+const loadLaunchedParents = Effect.fn("McpPolicy.loadLaunchedParents")(function* (
+  lineageStorePath: string | undefined,
+) {
+  const map = new Map<string, string>();
+  if (lineageStorePath === undefined) return map;
+  const fs = yield* FileSystem.FileSystem;
+  const raw = yield* fs.readFileString(lineageStorePath).pipe(
+    Effect.catchIf(isNotFoundError, () => Effect.undefined),
+    Effect.catch((cause) =>
+      Effect.logWarning("Unable to read MCP lineage file; starting with empty lineage store.", {
+        path: lineageStorePath,
+        cause,
+      }).pipe(Effect.as(undefined)),
+    ),
+  );
+  if (raw === undefined || raw.trim().length === 0) return map;
+  const decoded = yield* decodeLineageFile(raw).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Malformed MCP lineage file; starting with empty lineage store.", {
+        path: lineageStorePath,
+        cause,
+      }).pipe(Effect.as(undefined)),
+    ),
+  );
+  if (decoded === undefined) return map;
+  for (const [child, parent] of Object.entries(decoded)) {
+    if (child.length > 0 && parent.length > 0 && child !== parent) {
+      map.set(child, parent);
+    }
+  }
+  return map;
+});
+
 const makePolicy = Effect.fn("McpPolicy.makePolicy")(function* (
   sourcePath: string | undefined,
   document: McpPolicyDocument | undefined,
+  lineageStorePath?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -280,13 +350,41 @@ const makePolicy = Effect.fn("McpPolicy.makePolicy")(function* (
   const allowEvents = document?.allowEvents === true;
   const allowScratch = document?.allowScratch === true;
   const allowedProjectIds: ReadonlySet<string> = new Set(document?.allowedProjectIds ?? []);
-  const allowedWorkspaceRoots = yield* canonicalizeRoots(document?.allowedWorkspaceRoots ?? []);
-  const allowedWorktreeRoots = yield* canonicalizeRoots(document?.allowedWorktreeRoots ?? []);
+  const allowedWorkspaceRoots = yield* canonicalizeRoots(
+    sourcePath,
+    document?.allowedWorkspaceRoots ?? [],
+  );
+  const allowedWorktreeRoots = yield* canonicalizeRoots(
+    sourcePath,
+    document?.allowedWorktreeRoots ?? [],
+  );
   const restrictThreadAccessToLineage = document?.restrictThreadAccessToLineage !== false;
   const listener = yield* validateListenerConfig(sourcePath, document?.listener);
 
-  const launchedParents = new Map<string, string>();
+  const launchedParents = yield* loadLaunchedParents(lineageStorePath);
+  const lineageWriteLock = yield* Semaphore.make(1);
   const isToolAllowed = (name: string) => allowedTools.has(name);
+
+  const persistLaunchedParents = (snapshot: Readonly<Record<string, string>>) =>
+    lineageStorePath === undefined
+      ? Effect.void
+      : lineageWriteLock.withPermits(1)(
+          Effect.gen(function* () {
+            const tmpPath = `${lineageStorePath}.tmp`;
+            const encoded = yield* encodeLineageFile(snapshot);
+            yield* fs.makeDirectory(path.dirname(lineageStorePath), { recursive: true });
+            yield* fs.writeFileString(tmpPath, `${encoded}\n`);
+            yield* fs.chmod(tmpPath, 0o600).pipe(Effect.ignore);
+            yield* fs.rename(tmpPath, lineageStorePath);
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Unable to persist MCP lineage file.", {
+                path: lineageStorePath,
+                cause,
+              }),
+            ),
+          ),
+        );
 
   const resolvePath = (targetPath: string) =>
     resolveCanonicalPath(targetPath).pipe(
@@ -348,6 +446,44 @@ const makePolicy = Effect.fn("McpPolicy.makePolicy")(function* (
     }
   });
 
+  const assertWorkspacePathAllowed: McpPolicyShape["assertWorkspacePathAllowed"] = Effect.fn(
+    "McpPolicy.assertWorkspacePathAllowed",
+  )(function* (workspacePath) {
+    if (allowedWorkspaceRoots.length === 0) {
+      return yield* denied(
+        "MCP policy denies targeting workspace paths because no allowedWorkspaceRoots are configured.",
+      );
+    }
+    const canonical = yield* resolvePath(workspacePath);
+    const contained = allowedWorkspaceRoots.some((root) =>
+      isPathContainedIn(path, root, canonical),
+    );
+    if (!contained) {
+      return yield* denied(
+        `MCP policy does not allow workspace path '${workspacePath}' outside approved roots.`,
+      );
+    }
+  });
+
+  const assertHostReadPathAllowed: McpPolicyShape["assertHostReadPathAllowed"] = Effect.fn(
+    "McpPolicy.assertHostReadPathAllowed",
+  )(function* (filePath, extraAllowedRoots = []) {
+    const canonical = yield* resolvePath(filePath);
+    const extraCanonical = yield* Effect.forEach(extraAllowedRoots, resolvePath);
+    const roots = [...allowedWorkspaceRoots, ...allowedWorktreeRoots, ...extraCanonical];
+    if (roots.length === 0) {
+      return yield* denied(
+        "MCP policy denies reading host files because no approved roots are configured.",
+      );
+    }
+    const contained = roots.some((root) => isPathContainedIn(path, root, canonical));
+    if (!contained) {
+      return yield* denied(
+        `MCP policy does not allow reading host path '${filePath}' outside approved roots.`,
+      );
+    }
+  });
+
   const assertToolAllowed: McpPolicyShape["assertToolAllowed"] = Effect.fn(
     "McpPolicy.assertToolAllowed",
   )(function* (name: string) {
@@ -383,11 +519,22 @@ const makePolicy = Effect.fn("McpPolicy.makePolicy")(function* (
     assertRemoteEnvironmentAllowed,
     assertProjectAllowed,
     assertWorktreePathAllowed,
-    recordLaunchedThread: (childThreadId, parentThreadId) => {
-      if (childThreadId !== parentThreadId) {
-        launchedParents.set(childThreadId, parentThreadId);
+    assertWorkspacePathAllowed,
+    assertHostReadPathAllowed,
+    recordLaunchedThread: Effect.fn("McpPolicy.recordLaunchedThread")(function* (
+      childThreadId: string,
+      parentThreadId: string,
+    ) {
+      if (childThreadId === parentThreadId) return;
+      launchedParents.delete(childThreadId);
+      launchedParents.set(childThreadId, parentThreadId);
+      while (launchedParents.size > MAX_LAUNCHED_PARENTS) {
+        const oldest = launchedParents.keys().next().value;
+        if (oldest === undefined) break;
+        launchedParents.delete(oldest);
       }
-    },
+      yield* persistLaunchedParents(Object.fromEntries(launchedParents));
+    }),
     getLaunchedParent: (childThreadId) => launchedParents.get(childThreadId),
   });
 });
@@ -406,12 +553,22 @@ export const defaultMcpPolicyPath = Effect.fn("McpPolicy.defaultMcpPolicyPath")(
   return path.join(stateDir, "mcp-policy.json");
 });
 
+export const defaultMcpLineagePath = Effect.fn("McpPolicy.defaultMcpLineagePath")(function* (
+  stateDir: string,
+) {
+  const path = yield* Path.Path;
+  return path.join(stateDir, "zeepal-mcp-lineage.json");
+});
+
 /**
  * Loads an owner-managed MCP policy from disk.
  * Missing or empty files result in default-deny (zero tools enabled).
  * Malformed JSON, unknown fields, schema mismatches, or unknown tool names fail startup.
  */
-export const loadFromFile = Effect.fn("McpPolicy.loadFromFile")(function* (policyPath: string) {
+export const loadFromFile = Effect.fn("McpPolicy.loadFromFile")(function* (
+  policyPath: string,
+  options?: { readonly lineageStorePath?: string },
+) {
   const fs = yield* FileSystem.FileSystem;
   const raw = yield* fs.readFileString(policyPath).pipe(
     Effect.catchIf(
@@ -430,7 +587,7 @@ export const loadFromFile = Effect.fn("McpPolicy.loadFromFile")(function* (polic
     ),
   );
   if (raw === undefined || raw.trim().length === 0) {
-    return yield* makePolicy(policyPath, undefined);
+    return yield* makePolicy(policyPath, undefined, options?.lineageStorePath);
   }
   const parsed = yield* decodeRawJson(raw).pipe(
     Effect.mapError(
@@ -475,18 +632,22 @@ export const loadFromFile = Effect.fn("McpPolicy.loadFromFile")(function* (polic
         }),
     ),
   );
-  return yield* makePolicy(policyPath, document);
+  return yield* makePolicy(policyPath, document, options?.lineageStorePath);
 });
 
-export const fromDocument = (document: McpPolicyDocument | undefined, sourcePath?: string) =>
-  makePolicy(sourcePath, document);
+export const fromDocument = (
+  document: McpPolicyDocument | undefined,
+  sourcePath?: string,
+  lineageStorePath?: string,
+) => makePolicy(sourcePath, document, lineageStorePath);
 
 export const layer = Layer.effect(
   McpPolicy,
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const policyPath = config.mcpPolicyPath ?? (yield* defaultMcpPolicyPath(config.stateDir));
-    const policy = yield* loadFromFile(policyPath);
+    const lineageStorePath = yield* defaultMcpLineagePath(config.stateDir);
+    const policy = yield* loadFromFile(policyPath, { lineageStorePath });
     if (policy.hasEnabledTools || config.mcpPolicyPath !== undefined) {
       yield* Effect.logInfo("Loaded MCP policy.", {
         path: policy.sourcePath,
