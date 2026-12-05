@@ -8,10 +8,18 @@ import {
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
+import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpPolicy from "../../McpPolicy.ts";
+import {
+  assertPolicyProjectAllowed,
+  assertPolicyThreadAccess,
+  isPolicyThreadAllowed,
+} from "../../McpPolicyAccess.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   dispatchFailure,
@@ -23,7 +31,7 @@ import {
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -116,11 +124,43 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
+      const targetTask = tasks.find((task) => task.id === input.taskId);
+      if (targetTask === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
         });
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+      yield* assertPolicyProjectAllowed(targetTask.projectId);
+      if (targetTask.threadId !== null && mcpPolicy !== undefined) {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const shell = yield* threads
+          .getThreadShell(targetTask.threadId)
+          .pipe(Effect.mapError(unavailable));
+        if (shell === null || shell.deletedAt !== null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: `MCP policy could not verify bound thread '${targetTask.threadId}' for scheduled task.`,
+          });
+        }
+        yield* assertPolicyThreadAccess(scope, shell);
+      }
+      if (targetTask.workspaceStrategy.type === "worktree" && mcpPolicy !== undefined) {
+        const serverConfig = Option.getOrUndefined(
+          yield* Effect.serviceOption(ServerConfig.ServerConfig),
+        );
+        if (serverConfig === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "MCP policy could not verify worktree location for scheduled task.",
+          });
+        }
+        yield* mcpPolicy.assertWorktreePathAllowed(
+          serverConfig.worktreesDir,
+          serverConfig.worktreesDir,
+        );
+      }
       const { task, threadId } = yield* scheduler
         .runNow({ id: input.taskId })
         .pipe(
@@ -129,7 +169,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
           ),
         );
-      const scope = yield* McpInvocationContext.McpInvocationContext;
       return {
         taskId: task.id,
         threadId,
@@ -147,15 +186,32 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   t3_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
-      const { caller } = yield* readCaller();
+      const { caller, threads } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
+      const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+      const projectId = input.projectId ?? caller?.projectId;
+      if (projectId !== undefined) {
+        yield* assertPolicyProjectAllowed(projectId);
+      }
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+        .searchThreads({ ...input, projectId })
         .pipe(Effect.mapError(unavailable));
+      const visibleMatches =
+        mcpPolicy === undefined
+          ? matches
+          : yield* Effect.filter(matches, (match) =>
+              Effect.gen(function* () {
+                const shell = yield* threads
+                  .getThreadShell(match.threadId)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (shell === null || shell.deletedAt !== null) return false;
+                return yield* isPolicyThreadAllowed(scope, shell);
+              }),
+            );
       return {
         currentThreadId: scope.thread?.threadId ?? null,
-        matches: matches.map((match) => ({
+        matches: visibleMatches.map((match) => ({
           ...match,
           link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
         })),
@@ -216,6 +272,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               creationSource: "mcp",
             })
             .pipe(Effect.mapError(dispatchFailure));
+          const scope = yield* McpInvocationContext.McpInvocationContext;
+          const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+          if (mcpPolicy !== undefined && scope.thread !== undefined) {
+            yield* mcpPolicy.recordLaunchedThread(targetThreadId, scope.thread.threadId);
+          }
           return { sequence: result.sequence, targetThreadId };
         }),
     ),

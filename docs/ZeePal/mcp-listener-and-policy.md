@@ -15,11 +15,14 @@ Supported fields:
 
 - `version`: `1`
 - `allowTools`: explicit list of built-in T3 MCP tool names (hidden and enforced pre-handler)
-- `allowedWorkspaceRoots` / `allowedWorktreeRoots`: root paths (`~` expanded)
+- `allowedWorkspaceRoots` / `allowedWorktreeRoots`: canonicalized root paths (`~` expanded; symlink-safe containment, fail-closed on symlink loops/unresolvable paths)
 - `allowedProjectIds`: optional explicit project ID allowlist
 - `allowScratch`: allow targeting scratch projects (default `false`)
 - `allowOAuth`, `allowPeerLinks`, `allowEvents`: default `false`
+- `restrictThreadAccessToLineage`: default `true` (parent→child read/send, direct child→parent send; immutable lineage persisted in `<stateDir>/zeepal-mcp-lineage.json`; forced peer-agent attribution prefix on `t3_thread_send`)
 - `listener`: `{ host, port, advertiseUrl }`
+
+Host file reads in `HtmlRender` and MCP tool handlers are also restricted to approved workspace/worktree roots (`McpPolicyAccess`).
 
 ### Example `mcp-policy.json`
 
@@ -35,10 +38,13 @@ Supported fields:
     "t3_thread_launch",
     "t3_thread_read",
     "t3_thread_send",
-    "t3_worktree_handoff"
+    "t3_worktree_handoff",
+    "html_preview",
+    "html_render"
   ],
   "allowedWorkspaceRoots": ["~/git"],
   "allowedWorktreeRoots": ["~/.t3/worktrees"],
+  "allowScratch": true,
   "listener": {
     "host": "169.254.100.1",
     "port": 4100,

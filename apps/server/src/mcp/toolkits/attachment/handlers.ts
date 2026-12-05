@@ -86,6 +86,9 @@ export const layer = McpToolAccess.toLayer(
               input.attachments.every(Claims.attachmentIsPendingUpload)
                 ? { messageIds: [] }
                 : undefined,
+              {
+                allowDirectParent: true,
+              },
             );
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({

@@ -15,6 +15,7 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { assertPolicyProjectAllowed, assertPolicyThreadAccess } from "../../McpPolicyAccess.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   IssueLinkFailedError,
@@ -85,6 +86,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(thread) || thread.value.deletedAt !== null) {
       return yield* new IssueThreadNotFoundError({ threadId });
     }
+    yield* assertPolicyThreadAccess(scope, thread.value);
     return thread.value;
   });
 
@@ -97,6 +99,7 @@ const make = Effect.gen(function* () {
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
+    yield* assertPolicyProjectAllowed(projectId);
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
         IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),

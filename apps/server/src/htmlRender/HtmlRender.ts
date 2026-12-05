@@ -37,6 +37,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
+import * as McpPolicy from "../mcp/McpPolicy.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -170,6 +171,15 @@ const rejectViewportHeight = (html: string) => {
   return Effect.void;
 };
 
+export class HtmlRenderPolicyError extends Schema.TaggedError<HtmlRenderPolicyError>()(
+  "HtmlRenderPolicyError",
+  { path: Schema.String, reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
 export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreError>()(
   "HtmlRenderStoreError",
   { cause: Schema.Defect() },
@@ -184,7 +194,8 @@ export type HtmlRenderPrepareError =
   | HtmlRenderLocalImagesDeniedError
   | HtmlRenderImageTooLargeError
   | HtmlRenderPageTooLargeError
-  | HtmlRenderViewportHeightError;
+  | HtmlRenderViewportHeightError
+  | HtmlRenderPolicyError;
 
 export type HtmlRenderSource = { readonly html: string } | { readonly path: string };
 
@@ -370,6 +381,7 @@ const afterDoctype = (text: string, from: number) => {
 const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   html: string,
   localImages: boolean,
+  assertLocalPathAllowed?: (filePath: string) => Effect.Effect<void, HtmlRenderPolicyError>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
@@ -379,8 +391,16 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
       paths: [...new Set(references.map((reference) => reference.path))],
     });
   }
+  const uniquePaths = [...new Set(references.map((reference) => reference.path))];
+  if (assertLocalPathAllowed !== undefined) {
+    for (const refPath of uniquePaths) {
+      for (const candidate of filePathCandidatesFor(refPath)) {
+        yield* assertLocalPathAllowed(candidate);
+      }
+    }
+  }
   const files = yield* Effect.forEach(
-    [...new Set(references.map((reference) => reference.path))],
+    uniquePaths,
     (path) =>
       Effect.gen(function* () {
         for (const candidate of filePathCandidatesFor(path)) {
@@ -485,6 +505,19 @@ const make = Effect.gen(function* () {
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+  const extraReadRoots = [config.attachmentsDir, config.browserArtifactsDir];
+  const assertLocalPathAllowed =
+    mcpPolicy === undefined
+      ? undefined
+      : (filePath: string) =>
+          mcpPolicy
+            .assertHostReadPathAllowed(filePath, extraReadRoots)
+            .pipe(
+              Effect.mapError(
+                (error) => new HtmlRenderPolicyError({ path: filePath, reason: error.message }),
+              ),
+            );
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
@@ -552,6 +585,9 @@ const make = Effect.gen(function* () {
   );
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
+    if (assertLocalPathAllowed !== undefined) {
+      yield* assertLocalPathAllowed(filePath);
+    }
     const unreadable = new HtmlRenderFileError({ path: filePath });
     if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
     // Check the resolved file, so a symlink named .html cannot reach another file.
@@ -600,7 +636,7 @@ const make = Effect.gen(function* () {
 
   // The bootstrap goes in first so its head scan never runs over inlined image data.
   const inline = (html: string, localImages: boolean) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages).pipe(
+    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages, assertLocalPathAllowed).pipe(
       Effect.provideContext(services),
     );
 

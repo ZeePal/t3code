@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
@@ -48,6 +49,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpPolicy from "../../McpPolicy.ts";
+import { assertPolicyProjectAllowed, isPolicyProjectAllowed } from "../../McpPolicyAccess.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
@@ -464,6 +466,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
               }
             : requestedStrategy;
+        if (mcpPolicy !== undefined && strategy?.type === "worktree") {
+          if (serverConfig === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "MCP policy could not verify managed worktree directory.",
+            });
+          }
+          yield* mcpPolicy.assertWorktreePathAllowed(
+            serverConfig.worktreesDir,
+            serverConfig.worktreesDir,
+          );
+        }
         // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
         if (!replaying && strategy?.type === "worktree")
           yield* ThreadLaunch.ThreadLaunchService.pipe(
@@ -580,7 +594,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         if (mcpPolicy !== undefined && caller !== undefined) {
-          mcpPolicy.recordLaunchedThread(thread.id, caller.id);
+          yield* mcpPolicy.recordLaunchedThread(thread.id, caller.id);
         }
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
         return {
@@ -698,11 +712,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const projects = yield* access;
+      const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
       // Identities are resolved: linked environments find this side's project by repository.
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const allowedProjects =
+        mcpPolicy === undefined
+          ? page.projects
+          : yield* Effect.filter(page.projects, (project) => isPolicyProjectAllowed(project));
+      return { ...page, projects: allowedProjects.map(yield* withSavedProjectSettings) };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
@@ -714,6 +733,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message: "The project was not found.",
         });
+      yield* assertPolicyProjectAllowed(result.value);
       return (yield* withSavedProjectSettings)(result.value);
     }),
   ),
@@ -721,6 +741,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     ({ workspaceRoot, ...input }) =>
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
+        const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
         if (workspaceRoot === undefined) {
           // Only updates record model defaults; reject defaults that creation would silently drop.
           if (
@@ -734,6 +755,23 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               message:
                 "A project started from its title takes only a title; set scripts or defaultModelSelection afterwards with t3_project_update.",
             });
+          if (mcpPolicy !== undefined) {
+            const serverConfig = Option.getOrUndefined(
+              yield* Effect.serviceOption(ServerConfig.ServerConfig),
+            );
+            if (serverConfig === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "MCP policy could not verify managed project folder location.",
+              });
+            }
+            const path = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+            const projectsRoot =
+              path !== undefined
+                ? path.join(serverConfig.baseDir, "projects")
+                : `${serverConfig.baseDir}/projects`;
+            yield* mcpPolicy.assertWorkspacePathAllowed(projectsRoot);
+          }
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
           const created = yield* folders
             .createNamedProject({
@@ -762,6 +800,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
         }
+        if (mcpPolicy !== undefined) {
+          yield* mcpPolicy.assertWorkspacePathAllowed(workspaceRoot);
+        }
         if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -781,6 +822,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_project_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
+      const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+      if (mcpPolicy !== undefined) {
+        yield* assertPolicyProjectAllowed(input.projectId);
+        if (input.workspaceRoot !== undefined) {
+          yield* mcpPolicy.assertWorkspacePathAllowed(input.workspaceRoot);
+        }
+      }
       const updated = yield* projects
         .update({ ...input, commandId: yield* newCommandId() })
         .pipe(Effect.mapError(projectFailure));
@@ -796,6 +844,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           message:
             '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
         });
+      yield* assertPolicyProjectAllowed(input.projectId);
       const projects = yield* Project.ProjectService;
       const clones = yield* ProjectCloneTracker.ProjectCloneTracker;
       return yield* mutateProjectWithClone(projects, clones, {
@@ -808,6 +857,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_project_clone: McpToolAccess.writesEnvironment(
     (input) =>
       Effect.gen(function* () {
+        const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+        if (mcpPolicy !== undefined) {
+          yield* mcpPolicy.assertWorkspacePathAllowed(input.destinationPath);
+        }
         const repositories = yield* Repositories.SourceControlRepositoryService;
         // Agents' MCP calls have their own long budget, and an aborted call interrupts git.
         return yield* repositories.cloneRepository(input, { timeoutMs: null }).pipe(
