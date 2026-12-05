@@ -1070,7 +1070,11 @@ const layerMakeRoutes = (includeMcp: boolean) =>
     Layer.provide(layerHttpMiddleware),
   );
 
-const layerDedicatedMcpRoutes = layerMcpRoute.pipe(Layer.provide(layerHttpMiddleware));
+const layerDedicatedMcpRoutes = (includeAttachmentUpload: boolean) =>
+  (includeAttachmentUpload
+    ? Layer.mergeAll(layerMcpRoute, ServerHttp.layerAttachmentUploadRoute)
+    : layerMcpRoute
+  ).pipe(Layer.provide(layerHttpMiddleware));
 
 class DedicatedMcpHttpServer extends Context.Service<
   DedicatedMcpHttpServer,
@@ -1457,10 +1461,14 @@ const layerMakeServer = Layer.unwrap(
           yield* Effect.serviceOption(DedicatedMcpHttpServer),
         );
         if (dedicated === undefined) return Layer.empty;
-        return HttpRouter.serve(layerDedicatedMcpRoutes, {
-          disableLogger: !config.logWebSocketEvents,
-          routerConfig: HTTP_ROUTER_CONFIG,
-        }).pipe(
+        const mcpPolicy = yield* McpPolicy.McpPolicy;
+        return HttpRouter.serve(
+          layerDedicatedMcpRoutes(mcpPolicy.isToolAllowed("t3_attachment_prepare_upload")),
+          {
+            disableLogger: !config.logWebSocketEvents,
+            routerConfig: HTTP_ROUTER_CONFIG,
+          },
+        ).pipe(
           withUntracedRequests,
           withRootRequestSpans,
           Layer.provide(Layer.succeed(HttpServer.HttpServer, dedicated.server)),

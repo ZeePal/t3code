@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
   OrchestratorMcpFailure,
+  ProjectId,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -12,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -21,9 +23,12 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpPolicy from "./McpPolicy.ts";
+import * as McpPolicyAccess from "./McpPolicyAccess.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 
@@ -285,9 +290,9 @@ it.layer(NodeServices.layer)("McpPolicy loader and containment", (it) => {
       assert.equal(wtTraversal._tag, "Failure");
 
       // Launched thread creator tracking
-      policy.recordLaunchedThread("child-1", "parent-1");
+      yield* policy.recordLaunchedThread("child-1", "parent-1");
       assert.equal(policy.getLaunchedParent("child-1"), "parent-1");
-      policy.recordLaunchedThread("same", "same");
+      yield* policy.recordLaunchedThread("same", "same");
       assert.isUndefined(policy.getLaunchedParent("same"));
     }),
   );
@@ -613,3 +618,208 @@ it.effect("McpSessionRegistry prefers mcpAdvertiseUrl, then McpListenerEndpoint"
     assert.equal(fromAdvertise, "http://169.254.100.1:4999/mcp");
   }),
 );
+
+it.layer(NodeServices.layer)("McpPolicy hardened path and resource access", (it) => {
+  it.effect("fails closed on symlink loops and enforces workspace/host-read paths", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-hardened-" });
+      const approved = path.join(root, "approved");
+      const outside = path.join(root, "outside");
+      const extraRead = path.join(root, "attachments");
+      yield* fs.makeDirectory(approved, { recursive: true });
+      yield* fs.makeDirectory(outside, { recursive: true });
+      yield* fs.makeDirectory(extraRead, { recursive: true });
+
+      const loopA = path.join(approved, "loop-a");
+      const loopB = path.join(approved, "loop-b");
+      yield* fs.symlink(loopB, loopA);
+      yield* fs.symlink(loopA, loopB);
+
+      const policy = yield* McpPolicy.fromDocument({
+        version: 1,
+        allowedWorkspaceRoots: [approved],
+      });
+
+      // Valid workspace path allowed; outside denied
+      yield* policy.assertWorkspacePathAllowed(path.join(approved, "sub", "repo"));
+      const outsideWorkspace = yield* policy
+        .assertWorkspacePathAllowed(path.join(outside, "repo"))
+        .pipe(Effect.result);
+      assert.isTrue(outsideWorkspace._tag === "Failure");
+
+      // Symlink loop fails closed (ELOOP is not NotFound)
+      const loopResult = yield* policy
+        .assertWorkspacePathAllowed(path.join(loopA, "child"))
+        .pipe(Effect.result);
+      assert.isTrue(loopResult._tag === "Failure");
+
+      // Host read allows approved workspace and explicit extra roots, denies outside
+      yield* policy.assertHostReadPathAllowed(path.join(approved, "page.html"), [extraRead]);
+      yield* policy.assertHostReadPathAllowed(path.join(extraRead, "img.png"), [extraRead]);
+      const outsideRead = yield* policy
+        .assertHostReadPathAllowed(path.join(outside, "secret.png"), [extraRead])
+        .pipe(Effect.result);
+      assert.isTrue(outsideRead._tag === "Failure");
+    }),
+  );
+
+  it.effect("McpPolicyAccess enforces lineage, project, worktree, and fails closed", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-access-" });
+      const approved = path.join(root, "approved");
+      const forbidden = path.join(root, "forbidden");
+      const worktrees = path.join(root, "worktrees");
+      yield* fs.makeDirectory(approved, { recursive: true });
+      yield* fs.makeDirectory(forbidden, { recursive: true });
+      yield* fs.makeDirectory(worktrees, { recursive: true });
+
+      const allowedProjectId = ProjectId.make("proj-allowed");
+      const forbiddenProjectId = ProjectId.make("proj-forbidden");
+      const callerId = ThreadId.make("thread-caller");
+      const parentId = ThreadId.make("thread-parent");
+      const childId = ThreadId.make("thread-child");
+      const unrelatedId = ThreadId.make("thread-unrelated");
+      const badProjectThreadId = ThreadId.make("thread-bad-project");
+      const badWorktreeThreadId = ThreadId.make("thread-bad-worktree");
+
+      const makeShell = (
+        id: ThreadId,
+        projectId: ProjectId,
+        parentThreadId: ThreadId | null,
+        worktreePath: string | null = null,
+      ) =>
+        ({
+          id,
+          projectId,
+          worktreePath,
+          lineage: { parentThreadId, relationshipToParent: parentThreadId ? "subagent" : null },
+        }) as unknown as Awaited<
+          ReturnType<
+            (
+              id: ThreadId,
+            ) => Promise<
+              Effect.Success<
+                ReturnType<
+                  ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
+                >
+              >
+            >
+          >
+        >;
+
+      const shells = new Map([
+        [parentId, makeShell(parentId, allowedProjectId, null)],
+        [callerId, makeShell(callerId, allowedProjectId, parentId)],
+        [childId, makeShell(childId, allowedProjectId, callerId)],
+        [unrelatedId, makeShell(unrelatedId, allowedProjectId, null)],
+        [badProjectThreadId, makeShell(badProjectThreadId, forbiddenProjectId, callerId)],
+        [
+          badWorktreeThreadId,
+          makeShell(badWorktreeThreadId, allowedProjectId, callerId, path.join(forbidden, "wt")),
+        ],
+      ]);
+
+      const mockThreads = {
+        getThreadShell: (id: ThreadId) => Effect.succeed(shells.get(id) ?? null),
+      } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+      const mockProjects = {
+        getById: (id: ProjectId) =>
+          Effect.succeed(
+            id === allowedProjectId
+              ? Option.some({ id, workspaceRoot: approved })
+              : id === forbiddenProjectId
+                ? Option.some({ id, workspaceRoot: forbidden })
+                : Option.none(),
+          ),
+      } as unknown as ProjectService.ProjectService["Service"];
+
+      const policy = yield* McpPolicy.fromDocument({
+        version: 1,
+        allowedWorkspaceRoots: [approved],
+        allowedWorktreeRoots: [worktrees],
+        restrictThreadAccessToLineage: true,
+      });
+
+      const scope: McpInvocationContext.McpInvocationScope = {
+        environmentId,
+        requestNamespace: "caller-session",
+        thread: {
+          threadId: callerId,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerSessionId: "session-caller",
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"] as const),
+        issuedAt: 1,
+      };
+
+      const withServices = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
+        eff.pipe(
+          Effect.provideService(McpPolicy.McpPolicy, policy),
+          Effect.provideService(ThreadManagementService.ThreadManagementService, mockThreads),
+          Effect.provideService(ProjectService.ProjectService, mockProjects),
+        );
+
+      // Descendant in allowed project passes
+      yield* withServices(McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(childId)!));
+
+      // Unrelated thread outside lineage is denied
+      const unrelatedResult = yield* withServices(
+        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(unrelatedId)!),
+      ).pipe(Effect.result);
+      assert.isTrue(unrelatedResult._tag === "Failure");
+
+      // Direct parent denied by default, allowed with allowDirectParent
+      const parentDefault = yield* withServices(
+        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(parentId)!),
+      ).pipe(Effect.result);
+      assert.isTrue(parentDefault._tag === "Failure");
+      yield* withServices(
+        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(parentId)!, {
+          allowDirectParent: true,
+        }),
+      );
+
+      // Descendant in forbidden project is denied
+      const badProjResult = yield* withServices(
+        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(badProjectThreadId)!),
+      ).pipe(Effect.result);
+      assert.isTrue(badProjResult._tag === "Failure");
+
+      // Descendant with worktree outside allowedWorktreeRoots is denied
+      const badWtResult = yield* withServices(
+        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(badWorktreeThreadId)!),
+      ).pipe(Effect.result);
+      assert.isTrue(badWtResult._tag === "Failure");
+
+      // Fails closed when ProjectService is unavailable while McpPolicy is active
+      const missingService = yield* McpPolicyAccess.assertPolicyProjectAllowed(
+        allowedProjectId,
+      ).pipe(Effect.provideService(McpPolicy.McpPolicy, policy), Effect.result);
+      assert.isTrue(missingService._tag === "Failure");
+    }),
+  );
+
+  it.effect("persists launched thread lineage to disk across restarts", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-lineage-" });
+      const lineagePath = yield* McpPolicy.defaultMcpLineagePath(dir);
+
+      const first = yield* McpPolicy.fromDocument({ version: 1 }, undefined, lineagePath);
+      yield* first.recordLaunchedThread("mcp:child-a", "thread-parent");
+      yield* first.recordLaunchedThread("mcp:child-b", "mcp:child-a");
+      assert.isTrue(yield* fs.exists(lineagePath));
+
+      // Simulate server restart by loading a fresh McpPolicy from the same lineage file
+      const reloaded = yield* McpPolicy.fromDocument({ version: 1 }, undefined, lineagePath);
+      assert.equal(reloaded.getLaunchedParent("mcp:child-a"), "thread-parent");
+      assert.equal(reloaded.getLaunchedParent("mcp:child-b"), "mcp:child-a");
+    }),
+  );
+});
