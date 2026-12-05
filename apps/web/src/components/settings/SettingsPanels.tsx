@@ -657,6 +657,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose
       ? [gt`Terminal close confirmation`]
       : []),
+    ...(settings.terminalCopyOnSelection !== DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection
+      ? [gt("Copy on selection")]
+      : []),
     ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
       ? [gt`Delete confirmation`]
       : []),
@@ -774,6 +777,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+      terminalCopyOnSelection: DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
@@ -1157,6 +1161,35 @@ export function GeneralSettingsPanel() {
             }
           />
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection id="terminal" title={gt`Terminal`}>
+        <SettingsRow
+          {...setting("terminal-copy-on-selection")}
+          description={<T>Automatically copy selected text in the terminal to the clipboard.</T>}
+          resetAction={
+            settings.terminalCopyOnSelection !==
+            DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset terminal copy on selection to default`}
+                onClick={() =>
+                  updateSettings({
+                    terminalCopyOnSelection: DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.terminalCopyOnSelection}
+              onCheckedChange={(checked) =>
+                updateSettings({ terminalCopyOnSelection: Boolean(checked) })
+              }
+              aria-label={gt`Copy on selection`}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>

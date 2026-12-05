@@ -65,6 +65,7 @@ import { type GhosttyColor, type GhosttyTheme } from "~/terminal/ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
 import {
+  isComposerFocusShortcut,
   isDiffToggleShortcut,
   isTerminalClearShortcut,
   isTerminalNewShortcut,
@@ -647,7 +648,9 @@ function TerminalSessionViewport({
       terminal: settings.fontSizeTerminal,
     }),
   );
+  const terminalCopyOnSelection = useClientSettings((settings) => settings.terminalCopyOnSelection);
   const terminalFontRef = useRef({ family: terminalFontFamily, size: terminalFontSize });
+  const terminalCopyOnSelectionRef = useRef(terminalCopyOnSelection);
   // Keyed by the launch (see TerminalViewport), so the atom is fixed for this surface.
   const terminalSessionAtom = attachedTerminalSessionAtom(environmentId, {
     threadId,
@@ -749,6 +752,12 @@ function TerminalSessionViewport({
     void terminalRef.current?.setFont(terminalFontOptions(terminalFontFamily, terminalFontSize));
   }, [terminalFontFamily, terminalFontSize]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies copy-on-selection setting changes to the live Ghostty terminal surface
+  useEffect(() => {
+    terminalCopyOnSelectionRef.current = terminalCopyOnSelection;
+    terminalRef.current?.setCopyOnSelection(terminalCopyOnSelection);
+  }, [terminalCopyOnSelection]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the Ghostty terminal in the mount node and subscribes it to the terminal session
   useEffect(() => {
     const mount = containerRef.current;
@@ -765,6 +774,7 @@ function TerminalSessionViewport({
       const terminalOptions = withLiveVisibility(visibleRef, {
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
+        copyOnSelection: terminalCopyOnSelectionRef.current,
         onData: (data) => handleData(data),
         onBinary: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "binary"),
         onReply: (data) => void sendTerminalInput(data, m(msg("Terminal write failed")), "reply"),
@@ -802,6 +812,7 @@ function TerminalSessionViewport({
       if (currentFont.family !== setupFont.family || currentFont.size !== setupFont.size) {
         void terminal.setFont(terminalFontOptions(currentFont.family, currentFont.size));
       }
+      terminal.setCopyOnSelection(terminalCopyOnSelectionRef.current);
       const latestSession = readTerminalSession();
       terminal.setSharedGrid(latestSession.grid);
       const initialOutput = readTerminalOutputUpdate(
@@ -1146,6 +1157,7 @@ function TerminalSessionViewport({
           isTerminalSplitVerticalShortcut(event, currentKeybindings, options) ||
           isTerminalNewShortcut(event, currentKeybindings, options) ||
           isTerminalCycleShortcut(event, currentKeybindings, options) ||
+          isComposerFocusShortcut(event, currentKeybindings, options) ||
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
           isThreadNavigationShortcut(event, currentKeybindings, options)

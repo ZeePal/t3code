@@ -425,6 +425,18 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         return false;
       toggleTerminalVisibility();
     },
+    "terminal.focus": () => {
+      if (!activeThreadRef) return false;
+      if (terminalUiState.terminalOpen) {
+        focusActiveDrawerTerminal(activeThreadRef);
+        return;
+      }
+      if (activeRightPanelSurface?.kind === "terminal") {
+        focusActivePanelTerminal(activeThreadRef);
+        return;
+      }
+      return false;
+    },
     "terminal.previous": ({ terminalFocusOwner }) => {
       if (!activeThreadRef || !terminalFocusOwner) return false;
       return cycleThreadTerminal(activeThreadRef, terminalFocusOwner, "previous");

@@ -460,6 +460,72 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelectionPosition()).toBeNull();
   });
 
+  it("copies drag and double-click selections to the clipboard when copyOnSelection is enabled", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", {
+      platform: "Linux",
+      clipboard: { writeText },
+    });
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("hello world");
+    harness.flushFrame();
+
+    // Disabled by default: drag selection does not copy.
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 40, 1);
+    harness.pointer("pointerup", 40, 0);
+    expect(surface.getSelection()).toBe("hello");
+    expect(writeText).not.toHaveBeenCalled();
+
+    // Enable live: drag selection copies and keeps selection highlighted.
+    surface.setCopyOnSelection(true);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 85, 1);
+    harness.pointer("pointerup", 85, 0);
+    expect(surface.getSelection()).toBe("hello world");
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenLastCalledWith("hello world");
+
+    // Single click away from the previous click clears selection and does not copy.
+    harness.pointer("pointerdown", 120, 1);
+    harness.pointer("pointerup", 120, 0);
+    expect(surface.hasSelection()).toBe(false);
+    expect(writeText).toHaveBeenCalledTimes(1);
+
+    // Double-click word selection copies the word.
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointerup", 5, 0);
+    expect(surface.getSelection()).toBe("hello");
+    expect(writeText).toHaveBeenCalledTimes(2);
+    expect(writeText).toHaveBeenLastCalledWith("hello");
+
+    // Cancelled pointer drag does not copy.
+    harness.pointer("pointerdown", 120, 1);
+    harness.pointer("pointermove", 5, 1);
+    harness.pointer("pointercancel", 5, 0);
+    expect(writeText).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to execCommand copy when copyOnSelection has no clipboard.writeText", async () => {
+    const harness = createHarness();
+    vi.stubGlobal("navigator", { platform: "Linux" });
+    const execCommand = vi.fn(() => true);
+    Object.assign(document, { execCommand });
+    const surface = await harness.create({ copyOnSelection: true });
+    Object.assign(surface.input, { select() {} });
+    surface.write("hello world");
+    harness.flushFrame();
+
+    harness.pointer("pointerdown", 5, 1);
+    harness.pointer("pointermove", 40, 1);
+    harness.pointer("pointerup", 40, 0);
+
+    expect(surface.getSelection()).toBe("hello");
+    expect(execCommand).toHaveBeenCalledWith("copy");
+  });
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
     const harness = createHarness();
     const surface = await harness.create();

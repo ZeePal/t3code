@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   formatShortcutLabel,
+  isComposerFocusShortcut,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
   isTerminalNewShortcut,
@@ -419,6 +420,50 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
+  it("swaps focus between composer and terminal with alt+arrowup and alt+arrowdown", () => {
+    const altUp = event({ key: "ArrowUp", code: "ArrowUp", altKey: true });
+    const altDown = event({ key: "ArrowDown", code: "ArrowDown", altKey: true });
+
+    assert.strictEqual(
+      resolveShortcutCommand(altUp, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: true, terminalOpen: true },
+      }),
+      "composer.focus",
+    );
+    assert.isTrue(
+      isComposerFocusShortcut(altUp, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: true, terminalOpen: true },
+      }),
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(altUp, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: false, composerFocus: true, terminalOpen: true },
+      }),
+      "thread.editQueuedMessage",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(altDown, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: false, terminalOpen: true },
+      }),
+      "terminal.focus",
+    );
+    assert.isNull(
+      resolveShortcutCommand(altDown, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: false, terminalOpen: false },
+      }),
+    );
+    assert.isNull(
+      resolveShortcutCommand(altDown, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { terminalFocus: true, terminalOpen: true },
+      }),
+    );
+  });
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },
