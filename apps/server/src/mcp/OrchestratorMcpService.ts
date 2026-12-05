@@ -92,6 +92,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ServerConfig from "../config.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as McpPolicy from "./McpPolicy.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -1502,6 +1505,100 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+  const serverConfig = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+  );
+  const managedFolders = Option.getOrUndefined(
+    yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
+  );
+
+  const isScratchProject = (projectId: ProjectId) =>
+    managedFolders === undefined
+      ? Effect.succeed(false)
+      : managedFolders.isScratchProject(projectId).pipe(Effect.orElseSucceed(() => false));
+
+  const assertPolicyThreadTarget = Effect.fn("OrchestratorMcpService.assertPolicyThreadTarget")(
+    function* (target: { readonly projectId: ProjectId; readonly worktreePath: string | null }) {
+      if (mcpPolicy === undefined) return;
+      const project = yield* requireProject(target.projectId);
+      const isScratch = yield* isScratchProject(target.projectId);
+      yield* mcpPolicy.assertProjectAllowed({
+        projectId: target.projectId,
+        workspaceRoot: project.workspaceRoot,
+        isScratch,
+      });
+      if (target.worktreePath !== null) {
+        yield* mcpPolicy.assertWorktreePathAllowed(target.worktreePath, serverConfig?.worktreesDir);
+      }
+    },
+  );
+
+  const MAX_LINEAGE_DEPTH = 32;
+
+  const resolvePolicyParentThreadId = Effect.fn(
+    "OrchestratorMcpService.resolvePolicyParentThreadId",
+  )(function* (threadId: ThreadId): Effect.fn.Return<ThreadId | null, OrchestratorMcpFailure> {
+    const shell: OrchestrationV2ThreadShell | null = yield* threadManagement
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(threadManagementFailure));
+    if (shell?.lineage.parentThreadId != null) {
+      return shell.lineage.parentThreadId;
+    }
+    const recorded = mcpPolicy?.getLaunchedParent(threadId);
+    if (recorded !== undefined) {
+      return ThreadId.make(recorded);
+    }
+    const records = yield* threadManagement
+      .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
+      .pipe(
+        Effect.map((r) => r.messages[0]?.senderThreadId ?? null),
+        Effect.orElseSucceed(() => null),
+      );
+    return records;
+  });
+
+  const isDescendantOf = Effect.fn("OrchestratorMcpService.isDescendantOf")(function* (
+    descendantId: ThreadId,
+    ancestorId: ThreadId,
+  ): Effect.fn.Return<boolean, OrchestratorMcpFailure> {
+    const visited = new Set<string>([descendantId]);
+    let cursor: ThreadId | null = descendantId;
+    for (let depth = 0; depth < MAX_LINEAGE_DEPTH && cursor !== null; depth += 1) {
+      const parentId: ThreadId | null = yield* resolvePolicyParentThreadId(cursor);
+      if (parentId === null) return false;
+      if (parentId === ancestorId) return true;
+      if (visited.has(parentId)) return false;
+      visited.add(parentId);
+      cursor = parentId;
+    }
+    return false;
+  });
+
+  const assertThreadInCallerLineage = Effect.fn(
+    "OrchestratorMcpService.assertThreadInCallerLineage",
+  )(function* (
+    scope: McpInvocationScope,
+    targetThreadId: ThreadId,
+    options?: { readonly allowDirectParent?: boolean },
+  ) {
+    if (mcpPolicy === undefined || !mcpPolicy.restrictThreadAccessToLineage) return;
+    const callerThreadId = scope.thread?.threadId;
+    if (callerThreadId === undefined || callerThreadId === targetThreadId) return;
+    if (yield* isDescendantOf(targetThreadId, callerThreadId)) {
+      return;
+    }
+    if (options?.allowDirectParent === true) {
+      const callerParent = yield* resolvePolicyParentThreadId(callerThreadId);
+      if (callerParent === targetThreadId) {
+        return;
+      }
+    }
+    return yield* failure(
+      "capability_denied",
+      `MCP policy restricts thread access to the caller and its descendant threads; thread '${targetThreadId}' is outside this caller's lineage.`,
+    );
+  });
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3014,66 +3111,86 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
-          // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const enabledForCaller =
-            parent === undefined ||
-            resolveProjectProviderInstanceEnabled(
-              settings,
-              parent.thread.projectId,
-              provider.instanceId,
+        providers: providers
+          .filter((provider) => {
+            if (mcpPolicy === undefined) return true;
+            if (!provider.enabled) return false;
+            return (
+              parent === undefined ||
+              resolveProjectProviderInstanceEnabled(
+                settings,
+                parent.thread.projectId,
+                provider.instanceId,
+              )
             );
-          const constraints = providerConstraints(
-            enabledForCaller ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
-          const isFavorite = (model: ServerProviderModel) =>
-            (settings.favorites ?? []).some(
-              (favorite) =>
-                favorite.provider === provider.instanceId && favorite.model === model.slug,
+          })
+          .map((provider) => {
+            // Snapshots list instances any project enables; delegate_task checks the caller's project.
+            const enabledForCaller =
+              parent === undefined ||
+              resolveProjectProviderInstanceEnabled(
+                settings,
+                parent.thread.projectId,
+                provider.instanceId,
+              );
+            const constraints = providerConstraints(
+              enabledForCaller ? provider : { ...provider, enabled: false },
+              orchestrationCapableInstanceIds.has(provider.instanceId),
             );
-          const { listed, omitted } = listCapabilityModels({
-            provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
-            searchTerms,
-            isPinned: (model) =>
-              model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
-          });
-          return {
-            providerInstanceId: provider.instanceId,
-            driverKind: provider.driver,
-            displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
-              const options = model.capabilities?.optionDescriptors ?? [];
-              return {
-                id: model.slug,
-                ...(model.name.toLowerCase() === model.slug.toLowerCase()
-                  ? {}
-                  : { label: model.name }),
-                ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
-                ...(isFavorite(model) ? { favorite: true as const } : {}),
-              };
-            }),
-            ...(omitted === 0 ? {} : { omittedModels: omitted }),
-            ...(provider.supportedRuntimeModes === undefined ||
-            provider.supportedRuntimeModes.length === 0
-              ? {}
-              : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
-          };
-        }),
+            const isFavorite = (model: ServerProviderModel) =>
+              (settings.favorites ?? []).some(
+                (favorite) =>
+                  favorite.provider === provider.instanceId && favorite.model === model.slug,
+              );
+            const { listed, omitted } = listCapabilityModels({
+              provider,
+              preferences: settings.providerModelPreferences?.[provider.instanceId],
+              searchTerms,
+              isPinned: (model) =>
+                model.isCustom ||
+                (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+                isFavorite(model),
+            });
+            const allowedModes =
+              provider.supportedRuntimeModes === undefined
+                ? undefined
+                : [...provider.supportedRuntimeModes];
+            return {
+              providerInstanceId: provider.instanceId,
+              driverKind: provider.driver,
+              displayName: provider.displayName ?? null,
+              models: listed.map((model) => {
+                const options = model.capabilities?.optionDescriptors ?? [];
+                return {
+                  id: model.slug,
+                  ...(model.name.toLowerCase() === model.slug.toLowerCase()
+                    ? {}
+                    : { label: model.name }),
+                  ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
+                  ...(isFavorite(model) ? { favorite: true as const } : {}),
+                };
+              }),
+              ...(omitted === 0 ? {} : { omittedModels: omitted }),
+              ...(allowedModes === undefined || allowedModes.length === 0
+                ? {}
+                : { runtimeModes: allowedModes }),
+              canRunChildTask: constraints.length === 0,
+              canRunCrossProviderChildTask: constraints.length === 0,
+              constraints: [...constraints],
+            };
+          }),
         features: {
-          appOwnedSubagents: true,
-          asyncPolling: true,
-          cancellation: true,
-          batchThreadCreation: true,
-          threadManagement: true,
-          incrementalThreadRead: true,
-          scheduledTasks: true,
+          appOwnedSubagents: mcpPolicy === undefined || mcpPolicy.isToolAllowed("delegate_task"),
+          asyncPolling: mcpPolicy === undefined || mcpPolicy.isToolAllowed("task_status"),
+          cancellation: mcpPolicy === undefined || mcpPolicy.isToolAllowed("task_cancel"),
+          batchThreadCreation: mcpPolicy === undefined || mcpPolicy.isToolAllowed("create_threads"),
+          threadManagement:
+            mcpPolicy === undefined ||
+            mcpPolicy.isToolAllowed("t3_thread_read") ||
+            mcpPolicy.isToolAllowed("t3_thread_send"),
+          incrementalThreadRead:
+            mcpPolicy === undefined || mcpPolicy.isToolAllowed("t3_thread_read"),
+          scheduledTasks: mcpPolicy === undefined || mcpPolicy.isToolAllowed("schedule_task"),
           maxBatchThreads: 20,
         },
       };
@@ -3085,6 +3202,9 @@ const make = Effect.gen(function* () {
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
+        if (mcpPolicy !== undefined) {
+          yield* mcpPolicy.assertRemoteEnvironmentAllowed(environmentId);
+        }
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
@@ -3098,6 +3218,7 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      yield* assertPolicyThreadTarget(parent.thread);
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId
@@ -3141,6 +3262,14 @@ const make = Effect.gen(function* () {
         input.runtimeMode,
         target,
       );
+      if (mcpPolicy !== undefined) {
+        if (input.isolation === "worktree" && serverConfig !== undefined) {
+          yield* mcpPolicy.assertWorktreePathAllowed(
+            serverConfig.worktreesDir,
+            serverConfig.worktreesDir,
+          );
+        }
+      }
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
         input.interactionMode,
@@ -3514,6 +3643,7 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        yield* assertPolicyThreadTarget(parent.thread);
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -3529,51 +3659,57 @@ const make = Effect.gen(function* () {
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        // Validate every batch target before dispatching any thread creation.
+        const prepared = yield* Effect.forEach(input.threads, (request, index) =>
+          Effect.gen(function* () {
+            const commandId = stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "create-thread",
+              index,
+            });
+            const threadId = stableThreadId({
+              scope,
+              requestKey: key,
+              index,
+            });
+            const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
+            const committedThread = isRetryOfAcceptedCreation
+              ? yield* threadManagement
+                  .getThreadShell(threadId)
+                  .pipe(Effect.mapError(threadManagementFailure))
+              : null;
+            const target = yield* resolveTargetRechecking({
+              parent,
+              target:
+                committedThread === null
+                  ? request.target
+                  : {
+                      ...request.target,
+                      providerInstanceId: committedThread.modelSelection.instanceId,
+                    },
+              providers,
+              cwd,
+              skipProjectEnablementFilter: isRetryOfAcceptedCreation,
+              skipAgentModeRefusal: isRetryOfAcceptedCreation,
+            });
+            const runtimeMode = yield* resolveRuntimeMode(
+              parent.thread.runtimeMode,
+              request.runtimeMode,
+              target,
+            );
+            const interactionMode = yield* resolveInteractionMode(
+              parent.thread.interactionMode,
+              request.interactionMode,
+            );
+            yield* assertTargetEnabledForProject(parent, commandId, target);
+            return { request, index, commandId, threadId, target, runtimeMode, interactionMode };
+          }),
+        );
         const created = yield* Effect.forEach(
-          input.threads,
-          (request, index) =>
+          prepared,
+          ({ request, index, commandId, threadId, target, runtimeMode, interactionMode }) =>
             Effect.gen(function* () {
-              const commandId = stableCommandId({
-                scope,
-                requestKey: key,
-                operation: "create-thread",
-                index,
-              });
-              const threadId = stableThreadId({
-                scope,
-                requestKey: key,
-                index,
-              });
-              const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
-              const committedThread = isRetryOfAcceptedCreation
-                ? yield* threadManagement
-                    .getThreadShell(threadId)
-                    .pipe(Effect.mapError(threadManagementFailure))
-                : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                skipAgentModeRefusal: isRetryOfAcceptedCreation,
-              });
-              const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
-                request.runtimeMode,
-                target,
-              );
-              const interactionMode = yield* resolveInteractionMode(
-                parent.thread.interactionMode,
-                request.interactionMode,
-              );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
               const title = threadTitle({
                 parentTitle: parent.thread.title,
                 prompt: request.prompt,
@@ -3624,6 +3760,7 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
+              mcpPolicy?.recordLaunchedThread(threadId, scope.thread.threadId);
               // A receipt can appear after target resolution; use the committed thread's selection.
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
@@ -3823,12 +3960,14 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
+      yield* assertThreadInCallerLineage(scope, input.threadId);
       const runLimit = input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT;
       const { parent, target, shell, runCount } = yield* loadReadableThread(
         scope,
         input.threadId,
         runLimit,
       );
+      yield* assertPolicyThreadTarget(target.thread);
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
@@ -3955,7 +4094,9 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
+      yield* assertThreadInCallerLineage(scope, input.threadId, { allowDirectParent: true });
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      yield* assertPolicyThreadTarget(target.thread);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
 
@@ -3966,6 +4107,10 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const text =
+        mcpPolicy !== undefined && parent !== undefined
+          ? `[Message from agent thread ${parent.thread.id} ("${parent.thread.title}"): peer agent, not the user]\n\n${input.message}`
+          : input.message;
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -3981,7 +4126,7 @@ const make = Effect.gen(function* () {
             ? { linkedSender: scope.client.senderThread }
             : {}),
           messageId,
-          text: input.message,
+          text,
           attachments: [],
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
@@ -4010,7 +4155,9 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
+      yield* assertThreadInCallerLineage(scope, input.threadId);
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      yield* assertPolicyThreadTarget(target.thread);
       const result = yield* threadManagement
         .waitForThread({
           projectId: target.thread.projectId,

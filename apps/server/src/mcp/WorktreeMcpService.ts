@@ -24,13 +24,16 @@ import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
+import * as McpPolicy from "./McpPolicy.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -78,6 +81,13 @@ const make = Effect.gen(function* () {
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+  const serverConfig = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+  );
+  const managedFolders = Option.getOrUndefined(
+    yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders),
+  );
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
 
@@ -181,6 +191,26 @@ const make = Effect.gen(function* () {
 
     const project = yield* loadProject(scope, projection.thread.projectId);
     const projectCwd = project.workspaceRoot;
+    if (mcpPolicy !== undefined) {
+      const isScratch =
+        managedFolders === undefined
+          ? false
+          : yield* managedFolders
+              .isScratchProject(project.id)
+              .pipe(Effect.orElseSucceed(() => false));
+      yield* mcpPolicy
+        .assertProjectAllowed({
+          projectId: project.id,
+          workspaceRoot: projectCwd,
+          isScratch,
+        })
+        .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
+      if (serverConfig !== undefined) {
+        yield* mcpPolicy
+          .assertWorktreePathAllowed(serverConfig.worktreesDir, serverConfig.worktreesDir)
+          .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
+      }
+    }
     // The agent asks, so its thread's modes decide what of the project's own code runs for it:
     // as they are when each piece is about to run, since the fetch in between can take a while.
     const projectCommandsNow = loadThread(scope).pipe(
@@ -352,6 +382,16 @@ const make = Effect.gen(function* () {
                   deleteBranch: worktree.refName,
                 }),
         ).pipe(Effect.ignoreCause({ log: true }));
+
+        if (mcpPolicy !== undefined) {
+          const allowedDestination = yield* mcpPolicy
+            .assertWorktreePathAllowed(worktreePath, serverConfig?.worktreesDir)
+            .pipe(Effect.result);
+          if (allowedDestination._tag === "Failure") {
+            yield* removeCreatedWorktree;
+            return yield* failure("capability_denied", allowedDestination.failure.message);
+          }
+        }
 
         const recheckAndBind = Effect.gen(function* () {
           // A concurrent UI binding may have landed during git work; do not orphan a second worktree.

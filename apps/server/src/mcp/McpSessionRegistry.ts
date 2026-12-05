@@ -5,12 +5,15 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as McpPolicy from "./McpPolicy.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -42,6 +45,12 @@ export class McpSessionRegistry extends Context.Service<
   McpSessionRegistry,
   McpSessionRegistryShape
 >()("t3/mcp/McpSessionRegistry") {}
+
+/** Bound `/mcp` URL of the dedicated MCP-only HTTP listener when configured. */
+export class McpListenerEndpoint extends Context.Service<
+  McpListenerEndpoint,
+  { readonly url: string }
+>()("t3/mcp/McpSessionRegistry/McpListenerEndpoint") {}
 
 interface AliveMark {
   readonly wallMs: number;
@@ -88,6 +97,13 @@ const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
     ? "127.0.0.1"
     : NetAddress.formatUrlHostString(NetAddress.formatIp(address));
 
+export const formatHttpMcpEndpointUrl = (
+  address: HttpServer.HttpServer["Service"]["address"],
+): string =>
+  NetAddress.isInetAddress(address)
+    ? `http://${getHttpMcpEndpointHost(address.address)}:${address.port}/mcp`
+    : "http://127.0.0.1/mcp";
+
 const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   options: McpSessionRegistryOptions = {},
 ) {
@@ -96,6 +112,11 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
   const httpServer = yield* HttpServer.HttpServer;
+  const serverConfig = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+  );
+  const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+  const listenerEndpoint = Option.getOrUndefined(yield* Effect.serviceOption(McpListenerEndpoint));
   const state = yield* SynchronizedRef.make<RegistryState>({ records: new Map() });
   const { now } = options;
   const currentAliveMark: Effect.Effect<AliveMark> = now
@@ -110,9 +131,11 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         ),
       });
   const livenessWindowMs = options.livenessWindowMs ?? DEFAULT_LIVENESS_WINDOW_MS;
-  const endpoint = NetAddress.isInetAddress(httpServer.address)
-    ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
-    : "http://127.0.0.1/mcp";
+  const endpoint =
+    serverConfig?.mcpAdvertiseUrl ??
+    mcpPolicy?.listener?.advertiseUrl ??
+    listenerEndpoint?.url ??
+    formatHttpMcpEndpointUrl(httpServer.address);
 
   const hashToken = (token: string) =>
     digest

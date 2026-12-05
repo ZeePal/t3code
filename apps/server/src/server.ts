@@ -23,6 +23,7 @@ import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts"
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -103,6 +104,7 @@ import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts"
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as McpPolicy from "./mcp/McpPolicy.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -926,7 +928,67 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
-const layerMakeRoutes = Layer.mergeAll(
+const layerMcpRoute = McpHttpServer.layer.pipe(
+  Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+  Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+  Layer.provide(ProjectionStoreV2.layer),
+);
+
+const layerSharedRouteServices = PullRequestReviewGuideService.layer.pipe(
+  Layer.provide(PullRequestReviewGuides.layer),
+  // delegate_task to a linked environment, from /mcp and the follower above.
+  Layer.provideMerge(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
+  Layer.provideMerge(PeerLinkRequests.layer),
+  // Moving a thread to a linked environment, from Settings, menus and agents,
+  // and applying one moved here (t3_thread_import).
+  Layer.provideMerge(
+    Layer.merge(
+      ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      HandoffImport.layer,
+    ).pipe(Layer.provideMerge(HandoffGit.layer)),
+  ),
+  // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
+  Layer.provideMerge(layerPullRequestService),
+  Layer.provideMerge(layerThreadIssueService),
+  Layer.provideMerge(layerIssueService),
+  // The same activity instance RunExecutionService reports to, by layer memoization.
+  Layer.provideMerge(
+    ServerBrowser.layer.pipe(
+      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+    ),
+  ),
+  Layer.provideMerge(PreviewBrowser.layer),
+  // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
+  Layer.provideMerge(
+    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
+      Layer.provideMerge(PeerMcpClient.layer),
+      Layer.provideMerge(PeerLinks.layer),
+    ),
+  ),
+  Layer.provideMerge(
+    SpeechSynthesisStreams.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
+          SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
+          MathSpeech.layer,
+        ).pipe(Layer.provide(SpeechModelStore.layer)),
+      ),
+    ),
+  ),
+  Layer.provideMerge(
+    OpenRouterSignIn.layer.pipe(
+      Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
+    ),
+  ),
+  Layer.provideMerge(layerServerSettings),
+  Layer.provideMerge(PreviewAutomationBroker.layer),
+  Layer.provideMerge(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
+  Layer.provideMerge(ProviderMaintenanceRunner.layer),
+);
+
+const layerCoreRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
@@ -968,11 +1030,6 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
-  McpHttpServer.layer.pipe(
-    Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
-    Layer.provide(McpOAuth.layerMcpClientAuthenticator),
-    Layer.provide(ProjectionStoreV2.layer),
-  ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
@@ -981,64 +1038,60 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
-).pipe(
-  Layer.provide(
-    PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
-  ),
-  // delegate_task to a linked environment, from /mcp and the follower above.
-  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
-  // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
-  Layer.provide(PeerLinkRequests.layer),
-  // Moving a thread to a linked environment, from Settings, menus and agents,
-  // and applying one moved here (t3_thread_import).
-  Layer.provide(
-    Layer.merge(
-      ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
-      HandoffImport.layer,
-    ).pipe(Layer.provideMerge(HandoffGit.layer)),
-  ),
-  // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
-  Layer.provide(layerPullRequestService),
-  Layer.provide(layerThreadIssueService),
-  Layer.provide(layerIssueService),
-  // The same activity instance RunExecutionService reports to, by layer memoization.
-  Layer.provide(
-    ServerBrowser.layer.pipe(
-      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
-    ),
-  ),
-  Layer.provide(PreviewBrowser.layer),
-  // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
-  Layer.provide(
-    Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-      Layer.provideMerge(PeerMcpClient.layer),
-      Layer.provideMerge(PeerLinks.layer),
-    ),
-  ),
-  // Grouped because `.pipe` is only typed up to 20 steps.
-  Layer.provide(
-    SpeechSynthesisStreams.layer.pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          SpeechService.layer.pipe(Layer.provide(layerServerSettings)),
-          SpeechAligner.layer.pipe(Layer.provideMerge(LocalSpeechSynthesis.layer)),
-          MathSpeech.layer,
-        ).pipe(Layer.provide(SpeechModelStore.layer)),
-      ),
-    ),
-  ),
-  Layer.provide(
-    OpenRouterSignIn.layer.pipe(
-      Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
-    ),
-  ),
-  Layer.provide(layerServerSettings),
-  Layer.provide(PreviewAutomationBroker.layer),
-  Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
-  Layer.provide(ProviderMaintenanceRunner.layer),
-  Layer.provide(layerCommandReadiness),
-  Layer.provide(ServerHttp.layerBrowserApiCors),
-  Layer.provide(ServerHttp.layerHttpCompression),
+);
+
+const layerHttpMiddleware = Layer.mergeAll(
+  layerCommandReadiness,
+  ServerHttp.layerBrowserApiCors,
+  ServerHttp.layerHttpCompression,
+);
+
+const layerMakeRoutes = (includeMcp: boolean) =>
+  (includeMcp ? Layer.mergeAll(layerCoreRoutes, layerMcpRoute) : layerCoreRoutes).pipe(
+    Layer.provide(layerHttpMiddleware),
+  );
+
+const layerDedicatedMcpRoutes = layerMcpRoute.pipe(Layer.provide(layerHttpMiddleware));
+
+class DedicatedMcpHttpServer extends Context.Service<
+  DedicatedMcpHttpServer,
+  { readonly server: HttpServer.HttpServer["Service"]; readonly endpoint: string }
+>()("t3/server/DedicatedMcpHttpServer") {}
+
+const layerDedicatedMcpHttpServer = Layer.unwrap(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const mcpPolicy = yield* McpPolicy.McpPolicy;
+    const configuredHost = config.mcpHost ?? mcpPolicy.listener?.host;
+    const configuredPort = config.mcpPort ?? mcpPolicy.listener?.port;
+    const configuredAdvertiseUrl = config.mcpAdvertiseUrl ?? mcpPolicy.listener?.advertiseUrl;
+    if (configuredHost === undefined && configuredPort === undefined) {
+      return Layer.empty;
+    }
+    const host = configuredHost ?? "127.0.0.1";
+    const port = configuredPort ?? 0;
+    const mcpHttpLayer = NodeHttpServer.layer(
+      () => keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+      {
+        host,
+        port,
+        gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
+      },
+    ).pipe(Layer.merge(layerSpawner));
+    return Layer.effectContext(
+      Effect.gen(function* () {
+        const server = yield* HttpServer.HttpServer;
+        const endpoint = McpSessionRegistry.formatHttpMcpEndpointUrl(server.address);
+        yield* Effect.logInfo("Dedicated MCP-only HTTP listener bound.", {
+          endpoint,
+          advertisedUrl: configuredAdvertiseUrl ?? endpoint,
+        });
+        return Context.make(DedicatedMcpHttpServer, { server, endpoint }).pipe(
+          Context.add(McpSessionRegistry.McpListenerEndpoint, { url: endpoint }),
+        );
+      }),
+    ).pipe(Layer.provide(mcpHttpLayer));
+  }),
 );
 
 const layerMakeServer = Layer.unwrap(
@@ -1354,16 +1407,45 @@ const layerMakeServer = Layer.unwrap(
       ).pipe(Effect.asVoid),
     }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
 
-    const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
-      disableLogger: !config.logWebSocketEvents,
-      routerConfig: HTTP_ROUTER_CONFIG,
-    }).pipe(
-      withUntracedRequests,
-      withRootRequestSpans,
-      Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
+    const layerRoutes = Layer.unwrap(
+      Effect.gen(function* () {
+        const dedicated = Option.getOrUndefined(
+          yield* Effect.serviceOption(DedicatedMcpHttpServer),
+        );
+        return HttpRouter.serve(layerMakeRoutes(dedicated === undefined), {
+          disableLogger: !config.logWebSocketEvents,
+          routerConfig: HTTP_ROUTER_CONFIG,
+        }).pipe(
+          withUntracedRequests,
+          withRootRequestSpans,
+          Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),
+        );
+      }),
+    );
+    const layerMcpOnlyServe = Layer.unwrap(
+      Effect.gen(function* () {
+        const dedicated = Option.getOrUndefined(
+          yield* Effect.serviceOption(DedicatedMcpHttpServer),
+        );
+        if (dedicated === undefined) return Layer.empty;
+        return HttpRouter.serve(layerDedicatedMcpRoutes, {
+          disableLogger: !config.logWebSocketEvents,
+          routerConfig: HTTP_ROUTER_CONFIG,
+        }).pipe(
+          withUntracedRequests,
+          withRootRequestSpans,
+          Layer.provide(Layer.succeed(HttpServer.HttpServer, dedicated.server)),
+        );
+      }),
+    );
+    // Provide shared route services once so DesktopBrowserChannel (fd socket) and
+    // stateful route services are not instantiated twice when the MCP listener is enabled.
+    const layerRoutesAndMcp = Layer.mergeAll(layerRoutes, layerMcpOnlyServe).pipe(
+      Layer.provide(layerSharedRouteServices),
+      Layer.provide(layerLauncher),
     );
     const layerServerApplication = Layer.mergeAll(
-      layerRoutes,
+      layerRoutesAndMcp,
       layerHttpListening,
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
@@ -1384,6 +1466,8 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+      Layer.provideMerge(layerDedicatedMcpHttpServer),
+      Layer.provideMerge(McpPolicy.layer),
       Layer.provide(layerActivation),
       Layer.provideMerge(
         RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
