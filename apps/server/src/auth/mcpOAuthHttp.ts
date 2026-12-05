@@ -4,6 +4,7 @@ import {
   AuthMcpClientAccess,
   AuthMcpClientRegistration,
   AuthMcpRegistrationError,
+  AuthMcpTokenError,
   EnvironmentHttpApi,
   mcpClientScopes,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import { agentApprovalAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpPolicy from "../mcp/McpPolicy.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import { renderErrorPage } from "./mcpOAuthHtml.ts";
@@ -77,6 +79,8 @@ export const layer = HttpApiBuilder.group(
   "mcpOAuth",
   Effect.fnUntraced(function* (handlers) {
     const oauth = yield* McpOAuth.McpOAuth;
+    const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+    const oauthDisabled = mcpPolicy !== undefined && !mcpPolicy.allowOAuth;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const cloudLink = yield* CloudLink.CloudLink;
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -110,30 +114,47 @@ export const layer = HttpApiBuilder.group(
         requestUrls.pipe(Effect.map(McpOAuth.authorizationServerMetadata)),
       )
       .handleRaw("register", ({ request }) =>
-        request.text.pipe(
-          Effect.orDie,
-          Effect.flatMap(decodeClientRegistration),
-          Effect.mapError(
-            (cause) =>
+        oauthDisabled
+          ? Effect.fail(
               new AuthMcpRegistrationError({
                 error: "invalid_client_metadata",
-                error_description: `Invalid client metadata: ${cause.message}`,
+                error_description: "MCP OAuth is disabled by server MCP policy.",
               }),
-          ),
-          Effect.flatMap(oauth.register),
-          Effect.map((client) => ({
-            client_id: client.clientId,
-            client_name: client.name,
-            redirect_uris: client.redirectUris,
-            grant_types: ["authorization_code" as const],
-            response_types: ["code" as const],
-            token_endpoint_auth_method: "none" as const,
-          })),
-          Effect.tap(() => noStore),
-        ),
+            )
+          : request.text.pipe(
+              Effect.orDie,
+              Effect.flatMap(decodeClientRegistration),
+              Effect.mapError(
+                (cause) =>
+                  new AuthMcpRegistrationError({
+                    error: "invalid_client_metadata",
+                    error_description: `Invalid client metadata: ${cause.message}`,
+                  }),
+              ),
+              Effect.flatMap(oauth.register),
+              Effect.map((client) => ({
+                client_id: client.clientId,
+                client_name: client.name,
+                redirect_uris: client.redirectUris,
+                grant_types: ["authorization_code" as const],
+                response_types: ["code" as const],
+                token_endpoint_auth_method: "none" as const,
+              })),
+              Effect.tap(() => noStore),
+            ),
       )
       .handleRaw("authorize", ({ request }) =>
         Effect.gen(function* () {
+          if (oauthDisabled) {
+            return HttpServerResponse.text(
+              renderErrorPage("MCP OAuth is disabled by server MCP policy."),
+              {
+                status: 403,
+                contentType: "text/html; charset=utf-8",
+                headers: PAGE_HEADERS,
+              },
+            );
+          }
           const urls = yield* requestUrls;
           const url = new URL(request.url, urls.issuer);
           const authorizationRequest = yield* decodeAuthorizationRequest(
@@ -167,6 +188,11 @@ export const layer = HttpApiBuilder.group(
       )
       .handle("approval", ({ payload, request }) =>
         Effect.gen(function* () {
+          if (oauthDisabled) {
+            return yield* new AuthMcpApprovalError({
+              message: "MCP OAuth is disabled by server MCP policy.",
+            });
+          }
           const resolved = yield* forwardedAuthorization(oauth, payload);
           if ("redirectTo" in resolved) return resolved;
           const urls = yield* requestUrls;
@@ -192,6 +218,11 @@ export const layer = HttpApiBuilder.group(
       )
       .handle("decision", ({ payload, request }) =>
         Effect.gen(function* () {
+          if (oauthDisabled) {
+            return yield* new AuthMcpApprovalError({
+              message: "MCP OAuth is disabled by server MCP policy.",
+            });
+          }
           const resolved = yield* forwardedAuthorization(oauth, payload.authorization);
           if ("redirectTo" in resolved) return resolved;
           yield* noStore;
@@ -206,6 +237,12 @@ export const layer = HttpApiBuilder.group(
       .handle("token", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* noStore;
+          if (oauthDisabled) {
+            return yield* new AuthMcpTokenError({
+              error: "invalid_client",
+              error_description: "MCP OAuth is disabled by server MCP policy.",
+            });
+          }
           return yield* oauth.exchangeCode({ request, urls: yield* requestUrls, token: payload });
         }),
       )

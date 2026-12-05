@@ -94,6 +94,32 @@ const lanFlag = Flag.Boolean("lan").pipe(
   ),
   Flag.optional,
 );
+const mcpPolicyFlag = Flag.String("mcp-policy").pipe(
+  Flag.withDescription(
+    "Path to owner-managed MCP policy JSON file (equivalent to T3CODE_MCP_POLICY_PATH). Missing or empty disables all built-in MCP tools.",
+  ),
+  Flag.optional,
+);
+const mcpHostFlag = Flag.String("mcp-host").pipe(
+  Flag.withDescription(
+    "Bind a dedicated MCP-only HTTP listener on this host/interface (equivalent to T3CODE_MCP_HOST).",
+  ),
+  Flag.optional,
+);
+const mcpPortFlag = Flag.Int("mcp-port").pipe(
+  Flag.withSchema(PortSchema),
+  Flag.withDescription(
+    "Port for the dedicated MCP-only HTTP listener (equivalent to T3CODE_MCP_PORT).",
+  ),
+  Flag.optional,
+);
+const mcpAdvertiseUrlFlag = Flag.String("mcp-advertise-url").pipe(
+  Flag.withSchema(Schema.URLFromString),
+  Flag.withDescription(
+    "Explicit MCP HTTP URL advertised to launched providers (equivalent to T3CODE_MCP_ADVERTISE_URL).",
+  ),
+  Flag.optional,
+);
 
 export const traceFileConfig = Config.String("T3CODE_TRACE_FILE").pipe(
   Config.option,
@@ -175,6 +201,16 @@ const EnvServerConfig = Config.all({
     Config.map(Option.getOrUndefined),
   ),
   lan: Config.Boolean("T3CODE_LAN").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  mcpPolicyPath: Config.String("T3CODE_MCP_POLICY_PATH").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  mcpHost: Config.String("T3CODE_MCP_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  mcpPort: Config.Port("T3CODE_MCP_PORT").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  mcpAdvertiseUrl: Config.URL("T3CODE_MCP_ADVERTISE_URL").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
 });
 
 const DevAuthTokenConfig = Config.Redacted("T3CODE_DEV_AUTH_TOKEN").pipe(
@@ -211,6 +247,10 @@ export interface CliServerFlags {
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
+  readonly mcpPolicyPath: Option.Option<string>;
+  readonly mcpHost: Option.Option<string>;
+  readonly mcpPort: Option.Option<number>;
+  readonly mcpAdvertiseUrl: Option.Option<URL>;
 }
 
 export interface CliAuthLocationFlags {
@@ -246,6 +286,10 @@ export const sharedServerCommandFlags = {
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
+  mcpPolicyPath: mcpPolicyFlag,
+  mcpHost: mcpHostFlag,
+  mcpPort: mcpPortFlag,
+  mcpAdvertiseUrl: mcpAdvertiseUrlFlag,
 } as const;
 
 const resolveOptionPrecedence = <Value>(
@@ -273,8 +317,17 @@ export const normalizeServerCwdArgument = Effect.fn("config.normalizeServerCwdAr
   return path.parse(yield* expandHomePath(trimmed)).root === "" ? cwd : trimmed;
 });
 
+export type ResolveServerConfigFlags = Omit<
+  CliServerFlags,
+  "mcpPolicyPath" | "mcpHost" | "mcpPort" | "mcpAdvertiseUrl"
+> & {
+  readonly mcpPolicyPath?: Option.Option<string>;
+  readonly mcpHost?: Option.Option<string>;
+  readonly mcpPort?: Option.Option<number>;
+  readonly mcpAdvertiseUrl?: Option.Option<URL>;
+};
 export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(function* (
-  flags: CliServerFlags,
+  flags: ResolveServerConfigFlags,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
   options?: {
     readonly startupPresentation?: ServerConfig.StartupPresentation;
@@ -306,6 +359,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
+    mcpPolicyPath: flags.mcpPolicyPath ?? Option.none(),
+    mcpHost: flags.mcpHost ?? Option.none(),
+    mcpPort: flags.mcpPort ?? Option.none(),
+    mcpAdvertiseUrl: flags.mcpAdvertiseUrl ?? Option.none(),
   } satisfies CliServerFlags;
   const bootstrapFd = Option.getOrUndefined(normalizedFlags.bootstrapFd) ?? env.bootstrapFd;
   const bootstrapEnvelope =
@@ -513,6 +570,41 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     },
   );
 
+  const mcpPolicyPathRaw = Option.getOrUndefined(
+    resolveOptionPrecedence(
+      normalizedFlags.mcpPolicyPath,
+      Option.fromUndefinedOr(env.mcpPolicyPath),
+    ),
+  )?.trim();
+  const mcpPolicyPath =
+    mcpPolicyPathRaw !== undefined && mcpPolicyPathRaw.length > 0
+      ? yield* expandHomePath(mcpPolicyPathRaw)
+      : undefined;
+  const mcpHostRaw = Option.getOrUndefined(
+    resolveOptionPrecedence(normalizedFlags.mcpHost, Option.fromUndefinedOr(env.mcpHost)),
+  )?.trim();
+  const mcpHost = mcpHostRaw !== undefined && mcpHostRaw.length > 0 ? mcpHostRaw : undefined;
+  const mcpPort = Option.getOrUndefined(
+    resolveOptionPrecedence(normalizedFlags.mcpPort, Option.fromUndefinedOr(env.mcpPort)),
+  );
+  const mcpAdvertiseUrlRaw = Option.getOrUndefined(
+    resolveOptionPrecedence(
+      normalizedFlags.mcpAdvertiseUrl,
+      Option.fromUndefinedOr(env.mcpAdvertiseUrl),
+    ),
+  );
+  if (
+    mcpAdvertiseUrlRaw !== undefined &&
+    mcpAdvertiseUrlRaw.protocol !== "http:" &&
+    mcpAdvertiseUrlRaw.protocol !== "https:"
+  ) {
+    return yield* new CliError.UserError({
+      cause: mcpAdvertiseUrlRaw.toString(),
+      userMessage: "--mcp-advertise-url must use http:// or https://.",
+    });
+  }
+  const mcpAdvertiseUrl = mcpAdvertiseUrlRaw?.toString();
+
   const config: ServerConfig.ServerConfig["Service"] = {
     logLevel,
     traceMinLevel: env.traceMinLevel,
@@ -561,6 +653,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     logWebSocketEvents,
     tailscaleServeEnabled,
     tailscaleServePort,
+    ...(mcpPolicyPath === undefined ? {} : { mcpPolicyPath }),
+    ...(mcpHost === undefined ? {} : { mcpHost }),
+    ...(mcpPort === undefined ? {} : { mcpPort }),
+    ...(mcpAdvertiseUrl === undefined ? {} : { mcpAdvertiseUrl }),
   };
 
   return config;
@@ -586,6 +682,10 @@ export const resolveCliAuthConfig = (
       tailscaleServeEnabled: Option.none(),
       tailscaleServePort: Option.none(),
       lan: Option.none(),
+      mcpPolicyPath: Option.none(),
+      mcpHost: Option.none(),
+      mcpPort: Option.none(),
+      mcpAdvertiseUrl: Option.none(),
     },
     cliLogLevel,
     options,

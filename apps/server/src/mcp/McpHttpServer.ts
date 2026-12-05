@@ -58,6 +58,7 @@ import {
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as McpPolicy from "./McpPolicy.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
@@ -319,9 +320,25 @@ const withLinkLabel = (
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
+const mcpOAuthDisabled = HttpServerResponse.jsonUnsafe(
+  {
+    error: "mcp_oauth_disabled",
+    message: "Outside MCP OAuth clients are disabled by server MCP policy.",
+  },
+  { status: 403, headers: { "cache-control": "no-store" } },
+);
+
+const mcpPeerLinksDisabled = HttpServerResponse.jsonUnsafe(
+  {
+    error: "mcp_peer_links_disabled",
+    message: "Linked peer MCP callers are disabled by server MCP policy.",
+  },
+  { status: 403, headers: { "cache-control": "no-store" } },
+);
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
+  const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const linksDisabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
@@ -409,8 +426,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       return unauthorized({
         request,
         presentedToken: token.length > 0,
-        offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
+        offerOAuth:
+          Option.isSome(clients) &&
+          (mcpPolicy === undefined || mcpPolicy.allowOAuth) &&
+          !looksLikeProviderToken(token),
       });
+    }
+    if (mcpPolicy !== undefined && invocation.client !== undefined) {
+      if (invocation.client.linked === true && !mcpPolicy.allowPeerLinks) {
+        return mcpPeerLinksDisabled;
+      }
+      if (invocation.client.linked !== true && !mcpPolicy.allowOAuth) {
+        return mcpOAuthDisabled;
+      }
     }
     const asked = withModeLimit(
       withLinkLabel(withSenderThread(invocation, request), request),
@@ -1510,6 +1538,42 @@ const provideRegistrationServices = <Services>() =>
     ),
   );
 
+/** Enforces the startup MCP tool allowlist at the common registration and invocation boundary. */
+const withMcpPolicy = Effect.fn("McpHttpServer.withMcpPolicy")(function* <A, E, R>(
+  registration: Effect.Effect<A, E, R>,
+) {
+  const policy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+  if (policy === undefined) return yield* registration;
+  const server = yield* McpServer.McpServer;
+  const gatedServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      const toolName = options.tool.name;
+      if (!policy.isToolAllowed(toolName)) {
+        return Effect.void;
+      }
+      return server.addTool({
+        ...options,
+        handle: Effect.fnUntraced(function* (payload) {
+          if (!policy.isToolAllowed(toolName)) {
+            return new McpSchema.CallToolResult({
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: `MCP tool '${toolName}' is disabled by server MCP policy.`,
+                },
+              ],
+            });
+          }
+          return yield* options.handle(payload);
+        }),
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, gatedServer));
+});
+
 /**
  * Tools declare their handler services as request-level dependencies. Those
  * built with the server are provided here; `McpInvocationContext` is left to
@@ -1520,11 +1584,16 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
   Layer.effectDiscard(
-    withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+    withMcpPolicy(
+      withToolAnalytics(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1543,9 +1612,9 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   register: Effect.Effect<A, E, R>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
-  Layer.effectDiscard(withToolAnalytics(withToolResultCapture(withToolSpans(register)))).pipe(
-    Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
-  );
+  Layer.effectDiscard(
+    withMcpPolicy(withToolAnalytics(withToolResultCapture(withToolSpans(register)))),
+  ).pipe(Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)));
 
 export const layerHtmlToolkit = Layer.mergeAll(
   toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
@@ -1930,6 +1999,10 @@ const layerWebhookTransport = Layer.unwrap(
  */
 export const layerMilestoneEvents = Layer.effectDiscard(
   Effect.gen(function* () {
+    const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+    if (mcpPolicy !== undefined && !mcpPolicy.allowEvents) {
+      return;
+    }
     const annotations = Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
     const events = yield* MilestoneEvents.make;
     for (const options of events.threads) {
@@ -1950,7 +2023,10 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
-    Layer.provide(ToolFailures.layer),
-  ),
+  Layer.mergeAll(
+    Layer.effectDiscard(McpPolicy.McpPolicy),
+    layerTools,
+    layerToolSearch,
+    layerMilestoneEvents,
+  ).pipe(Layer.provide(ToolFailures.layer)),
 );
