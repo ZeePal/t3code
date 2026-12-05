@@ -8,6 +8,8 @@
 
 <p align="center">The open-source control plane for coding agents.</p>
 
+> **ZeePal Fork:** See [docs/ZeePal/README.md](./docs/ZeePal/README.md) for fork customizations, branching (`custom/stable`), and update/build workflow.
+
 <p align="center">
   <a href="https://t3.codes/download"><strong>Download</strong></a> ·
   <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
