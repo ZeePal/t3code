@@ -628,6 +628,7 @@ export interface GhosttySelectionPosition {
 export interface GhosttyTerminalSurfaceOptions {
   readonly theme: GhosttyTheme;
   readonly font?: GhosttyTerminalFont;
+  readonly copyOnSelection?: boolean;
   /** Read after font and WASM loading. */
   readonly visible?: boolean;
   readonly onData: (data: string) => void;
@@ -671,6 +672,7 @@ export class GhosttyTerminalSurface {
   private readonly core: GhosttyTerminalCore;
   private readonly options: GhosttyTerminalSurfaceOptions;
   private readonly host: GhosttyHost;
+  private copyOnSelection: boolean;
   private visible: boolean;
   private hasSize = false;
   private metrics: GhosttyCellMetrics;
@@ -718,6 +720,7 @@ export class GhosttyTerminalSurface {
   private selectionPointer: { x: number; y: number } | null = null;
   // The non-touch press the canvas holds captured, whatever it is doing.
   private canvasPress: TerminalPress | null = null;
+  private selectionPointerId: number | null = null;
   private mouseReportingPointerId: number | null = null;
   private mouseReportingButton: number | null = null;
   private linkActivationPointerId: number | null = null;
@@ -820,6 +823,7 @@ export class GhosttyTerminalSurface {
     this.metrics = metrics;
     this.options = options;
     this.host = resolveGhosttyHost(options.host);
+    this.copyOnSelection = options.copyOnSelection ?? false;
     this.visible = options.visible ?? true;
     this.theme = options.theme;
     this.fontFamily = fontFamily;
@@ -1184,6 +1188,10 @@ export class GhosttyTerminalSurface {
     this.resizeNotifyTimer = null;
     this.options.onResize(this.measuredCols, this.measuredRows);
   };
+
+  setCopyOnSelection(enabled: boolean): void {
+    this.copyOnSelection = enabled;
+  }
 
   focus(): void {
     if (this.disposed || !this.visible) return;
@@ -1649,6 +1657,29 @@ export class GhosttyTerminalSurface {
     this.primedCopySelection = "";
   }
 
+  private execCopySelection(selection: string): void {
+    this.primeCopy(selection);
+    try {
+      document.execCommand("copy");
+    } catch {}
+    this.clearPrimedCopy();
+  }
+
+  private copySelectionToClipboard(selection: string): void {
+    if (selection.length === 0) return;
+    this.copyShortcutToken += 1;
+    this.clearSelectionAfterCopy = false;
+    const clipboard = navigator.clipboard;
+    if (typeof clipboard?.writeText === "function") {
+      void clipboard.writeText(selection).catch(() => {
+        if (this.disposed) return;
+        this.execCopySelection(selection);
+      });
+      return;
+    }
+    this.execCopySelection(selection);
+  }
+
   private readonly onCopyEvent = (event: ClipboardEvent) => {
     const selection = this.getSelection() || (this.inputMirrored ? "" : this.input.value);
     // Menu Copy skips keydown; prime the textarea even without clipboardData for the native action.
@@ -1862,6 +1893,7 @@ export class GhosttyTerminalSurface {
     }
     this.clearHoveredLink();
     this.beginSelection(event, clickCount);
+    this.selectionPointerId = event.pointerId;
     this.captureCanvasPress(event);
   };
 
@@ -1961,6 +1993,7 @@ export class GhosttyTerminalSurface {
         },
         origin.clickCount,
       );
+      this.selectionPointerId = event.pointerId;
     }
     // Only DEC 1003 reports hover motion without a captured pressed button.
     const anyEventTracking = this.synchronizeMouseTrackingState();
@@ -2212,6 +2245,10 @@ export class GhosttyTerminalSurface {
     if (this.canvas.hasPointerCapture(event.pointerId)) {
       this.canvas.releasePointerCapture(event.pointerId);
     }
+    const isSelectionPointer = this.selectionPointerId === event.pointerId;
+    if (isSelectionPointer) {
+      this.selectionPointerId = null;
+    }
     if (event.button === 1 && isMiddleClickPastePlatform()) {
       event.preventDefault();
       return;
@@ -2221,6 +2258,14 @@ export class GhosttyTerminalSurface {
       this.clearSelection();
     }
     this.options.onSelectionChange();
+    if (
+      this.copyOnSelection &&
+      isSelectionPointer &&
+      event.type !== "pointercancel" &&
+      this.hasSelection()
+    ) {
+      this.copySelectionToClipboard(this.getSelection());
+    }
   };
 
   private readonly onWheel = (event: WheelEvent) => {

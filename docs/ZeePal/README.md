@@ -5,6 +5,7 @@ Custom fork of `pingdotgg/t3code` maintained on the `custom/stable` default bran
 ## Customizations
 
 - [MCP Listener & Policy](./mcp-listener-and-policy.md) — Dedicated bindable `/mcp` HTTP listener and default-deny `mcp-policy.json`.
+- [Desktop & Web Customizations](./desktop-and-web.md) — Terminal copy-on-selection and terminal/composer focus shortcuts.
 
 ## Branching & Upgrade Process
 
