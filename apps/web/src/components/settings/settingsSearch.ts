@@ -1092,6 +1092,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
   },
   {
+    id: "terminal-copy-on-selection",
+    title: msg("Copy on selection"),
+    to: "/settings/general",
+    searchTerms: [msg("terminal clipboard highlight drag auto copy select")],
+  },
+  {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "/settings/general",
