@@ -10,7 +10,16 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
-export type DesktopUpdateButtonAction = "download" | "install" | "none";
+export type DesktopUpdateButtonAction = "download" | "install" | "notify" | "none";
+
+export function isDesktopUpdateSnoozed(
+  state: DesktopUpdateState | null,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!state?.snoozedUntil) return false;
+  const untilMs = Date.parse(state.snoozedUntil);
+  return Number.isFinite(untilMs) && untilMs > nowMs;
+}
 
 const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
@@ -54,6 +63,9 @@ export function getDesktopUpdateReleaseHistoryUrl(
 export function resolveDesktopUpdateButtonAction(
   state: DesktopUpdateState,
 ): DesktopUpdateButtonAction {
+  if (state.notifyOnly) {
+    return state.status === "available" && state.availableVersion !== null ? "notify" : "none";
+  }
   if (
     state.downloadedVersion &&
     (state.status === "downloaded" ||
@@ -131,6 +143,17 @@ export function getDesktopUpdateButtonTooltip(
   ) {
     return resolve(
       msg`Download failed for ${{ version: state.availableVersion }}. Click to retry.`,
+    );
+  }
+  if (state.notifyOnly && state.status === "available" && state.availableVersion !== null) {
+    if (isDesktopUpdateSnoozed(state) && state.snoozedUntil) {
+      const dateLabel = new Date(state.snoozedUntil).toLocaleDateString();
+      return resolve(
+        msg`Upstream v${{ version: state.availableVersion }} available (snoozed until ${{ date: dateLabel }}).`,
+      );
+    }
+    return resolve(
+      msg`Upstream v${{ version: state.availableVersion }} available. Click to view release or snooze 7 days.`,
     );
   }
   if (state.status === "available") {

@@ -37,6 +37,7 @@ export interface DesktopSettings {
   readonly tailscaleServePort: number;
   readonly updateChannel: DesktopUpdateChannel;
   readonly updateChannelConfiguredByUser: boolean;
+  readonly updateSnoozedUntil: string | null;
   readonly wslBackendEnabled: boolean;
   readonly wslDistro: string | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
@@ -78,6 +79,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
   updateChannel: "latest",
   updateChannelConfiguredByUser: false,
+  updateSnoozedUntil: null,
   wslBackendEnabled: false,
   wslDistro: null,
   wslOnly: false,
@@ -105,6 +107,7 @@ const DesktopSettingsDocument = Schema.Struct({
   tailscaleServePort: optionalReadableKey(Schema.Number),
   updateChannel: optionalReadableKey(DesktopUpdateChannelSchema),
   updateChannelConfiguredByUser: optionalReadableKey(Schema.Boolean),
+  updateSnoozedUntil: optionalReadableKey(Schema.NullOr(Schema.String)),
   wslBackendEnabled: optionalReadableKey(Schema.Boolean),
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
@@ -169,6 +172,9 @@ export class DesktopAppSettings extends Context.Service<
     }) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setUpdateChannel: (
       channel: DesktopUpdateChannel,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setUpdateSnoozedUntil: (
+      snoozedUntil: string | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setWslBackendEnabled: (
       enabled: boolean,
@@ -237,6 +243,10 @@ function normalizeDesktopSettingsDocument(
       ? Option.getOrElse(parsedUpdateChannel, () => defaultSettings.updateChannel)
       : defaultSettings.updateChannel,
     updateChannelConfiguredByUser,
+    updateSnoozedUntil:
+      typeof parsed.updateSnoozedUntil === "string" && parsed.updateSnoozedUntil.trim().length > 0
+        ? parsed.updateSnoozedUntil.trim()
+        : null,
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslOnly: parsed.wslOnly === true,
@@ -276,6 +286,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.updateChannelConfiguredByUser !== defaults.updateChannelConfiguredByUser) {
     document.updateChannelConfiguredByUser = settings.updateChannelConfiguredByUser;
+  }
+  if (settings.updateSnoozedUntil !== defaults.updateSnoozedUntil) {
+    document.updateSnoozedUntil = settings.updateSnoozedUntil;
   }
   if (settings.wslBackendEnabled !== defaults.wslBackendEnabled) {
     document.wslBackendEnabled = settings.wslBackendEnabled;
@@ -345,6 +358,19 @@ function setUpdateChannel(
         ...settings,
         updateChannel: requestedChannel,
         updateChannelConfiguredByUser: true,
+      };
+}
+
+function setUpdateSnoozedUntil(
+  settings: DesktopSettings,
+  snoozedUntil: string | null,
+): DesktopSettings {
+  const normalized = snoozedUntil?.trim() || null;
+  return settings.updateSnoozedUntil === normalized
+    ? settings
+    : {
+        ...settings,
+        updateSnoozedUntil: normalized,
       };
 }
 
@@ -577,6 +603,13 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setUpdateChannel(settings, channel));
     }),
+    setUpdateSnoozedUntil: Effect.fn("desktop.settings.setUpdateSnoozedUntil")(
+      function* (snoozedUntil) {
+        yield* Effect.annotateCurrentSpan({ snoozedUntil });
+
+        return yield* persist((settings) => setUpdateSnoozedUntil(settings, snoozedUntil));
+      },
+    ),
     setWslBackendEnabled: Effect.fn("desktop.settings.setWslBackendEnabled")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
 
@@ -646,6 +679,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setUpdateChannel: Effect.fn("DesktopAppSettings.setUpdateChannel")(function (channel) {
           return update((settings) => setUpdateChannel(settings, channel));
         }),
+        setUpdateSnoozedUntil: Effect.fn("DesktopAppSettings.setUpdateSnoozedUntil")(
+          function (snoozedUntil) {
+            return update((settings) => setUpdateSnoozedUntil(settings, snoozedUntil));
+          },
+        ),
         setWslBackendEnabled: Effect.fn("DesktopAppSettings.setWslBackendEnabled")(
           function (enabled) {
             return update((settings) => setWslBackendEnabled(settings, enabled));

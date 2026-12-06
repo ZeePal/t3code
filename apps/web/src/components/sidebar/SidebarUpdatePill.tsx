@@ -22,8 +22,10 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  isDesktopUpdateSnoozed,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
@@ -106,7 +108,7 @@ function resolveSidebarUpdatePresentation({
           ? "everything"
           : action === "install"
             ? "downloaded"
-            : action === "download"
+            : action === "download" || action === "notify"
               ? "available"
               : "idle";
 
@@ -235,10 +237,14 @@ function SidebarUpdateControl() {
     }
   }
 
-  const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
+  const rawAction = state ? resolveDesktopUpdateButtonAction(state) : "none";
+  const isSnoozed = isDesktopUpdateSnoozed(state);
+  const action = rawAction === "notify" && isSnoozed ? "none" : rawAction;
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
-    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+    state && action !== "none" && !state.notifyOnly
+      ? getDesktopUpdateDownloadedVersion(state)
+      : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
@@ -317,6 +323,29 @@ function SidebarUpdateControl() {
 
     if (!bridge || !state) return;
     setIsActionPending(true);
+
+    if (action === "notify") {
+      const version = state.availableVersion;
+      const releaseUrl = getDesktopUpdateReleaseUrl(version);
+      if (releaseUrl) {
+        void bridge.openExternal(releaseUrl);
+      }
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: gt`Upstream v${{ version: version ?? "" }} available`,
+          description: gt`Fork build: rebase onto upstream and rebuild to update.`,
+          actionProps: {
+            children: gt`Remind in 7 days`,
+            onClick: () => {
+              void bridge.snoozeUpdateNotification?.(7);
+            },
+          },
+        }),
+      );
+      setIsActionPending(false);
+      return;
+    }
 
     if (action === "download") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>

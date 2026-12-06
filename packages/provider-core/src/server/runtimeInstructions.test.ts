@@ -85,5 +85,20 @@ describe("buildRuntimeInstructions", () => {
     assert.isAbove(shown, 0);
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
+    assert.include(
+      buildRuntimeInstructions({
+        harness: "Codex",
+        agentFeedback: "auto",
+        allowedTools: new Set(["t3_feedback"]),
+      }),
+      "t3_feedback",
+    );
+    const restricted = buildRuntimeInstructions({
+      harness: "Codex",
+      agentFeedback: "auto",
+      allowedTools: new Set(["delegate_task", "t3_thread_read"]),
+    });
+    assert.notInclude(restricted, "<pull_request_linking>");
+    assert.notInclude(restricted, "t3_feedback");
   });
 });

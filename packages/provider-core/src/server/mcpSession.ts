@@ -62,6 +62,8 @@ export interface McpProviderSessionConfig {
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
+  /** When an MCP policy is active, the exact set of allowed T3 MCP tool names. */
+  readonly allowedTools?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
@@ -72,6 +74,20 @@ export interface McpProviderSessionConfig {
    * Its failed startup then gets a Sign in card, which a plain gateway refusal never shows.
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+}
+
+export function isMcpToolAllowed(
+  allowedTools: ReadonlySet<string> | undefined,
+  toolName: string,
+): boolean {
+  return allowedTools === undefined || allowedTools.has(toolName);
+}
+
+export function isAnyMcpToolAllowed(
+  allowedTools: ReadonlySet<string> | undefined,
+  toolNames: ReadonlyArray<string>,
+): boolean {
+  return allowedTools === undefined || toolNames.some((name) => allowedTools.has(name));
 }
 
 export function withAgentDeviceEnvironment(

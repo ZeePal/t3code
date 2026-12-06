@@ -74,4 +74,36 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
+
+  it("omits guidance for tools disallowed by MCP policy", () => {
+    const allowedTools = new Set([
+      "orchestrator_capabilities",
+      "delegate_task",
+      "task_status",
+      "task_cancel",
+      "t3_thread_read",
+      "html_preview",
+      "html_render",
+    ]);
+    const acp = t3AcpPromptWithInstructions({
+      prompt: "Hi.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: true,
+        allowedTools,
+      },
+    });
+    assert.include(acp, "`delegate_task`");
+    assert.include(acp, "`t3_thread_read`");
+    assert.include(acp, "`html_render`");
+    assert.notInclude(acp, "## T3 Code browser");
+    assert.notInclude(acp, "## T3 Code devices");
+    assert.notInclude(acp, "`preview_*`");
+    assert.notInclude(acp, "`t3_thread_organize`");
+    assert.notInclude(acp, "`request_secret`");
+    assert.notInclude(acp, "`schedule_task`");
+    assert.notInclude(acp, "`t3_environment_links`");
+    assert.notInclude(acp, "`t3_environment_link`");
+  });
 });

@@ -66,3 +66,13 @@ export const checkForUpdate = DesktopIpc.makeIpcMethod({
     return yield* updates.check("web-ui");
   }),
 });
+
+export const snoozeUpdateNotification = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_SNOOZE_CHANNEL,
+  payload: Schema.UndefinedOr(Schema.Number),
+  result: DesktopUpdateStateSchema,
+  handler: Effect.fn("desktop.ipc.updates.snoozeNotification")(function* (days) {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    return yield* updates.snoozeNotification(days ?? 7);
+  }),
+});

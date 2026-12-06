@@ -1,34 +1,169 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
+import { isAnyMcpToolAllowed, isMcpToolAllowed } from "./mcpSession.ts";
+
+const ORCHESTRATION_HEADER = `## T3 Code orchestration
+
+Ordinary coding tasks need no T3 tools.`;
+
+const DELEGATION_BULLET_SUBAGENTS = `- Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`. Workflow only when asked.`;
+const DELEGATION_BULLET_SUBAGENTS_NO_NATIVE = `- Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout. Workflow only when asked.`;
+const DELEGATION_BULLET_CAPABILITIES = `- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.`;
+const DELEGATION_BULLET_REVIEWS = `- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.`;
+const DELEGATION_BULLET_WAIT = `- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.`;
+const DELEGATION_BULLET_CHILD = `- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`;
+
+const THREAD_BULLET_LAUNCH = `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.`;
+const THREAD_BULLET_READ_AND_ORGANIZE = `- Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.`;
+const THREAD_BULLET_READ_ONLY = `- Given a thread id, \`t3_thread_read\` it before you answer about it.`;
+const THREAD_BULLET_ORGANIZE_ONLY = `- Asked to settle a thread, this one too: \`t3_thread_organize\`.`;
+const ENV_BULLET_LINKS = `- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.`;
+const ENV_BULLET_LINK = `- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.`;
+const THREAD_BULLET_MENTION_LINK = `- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.`;
+const SECRET_SENTENCE = `A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument.`;
+const SCHEDULE_SENTENCE = `Asked only to schedule: \`schedule_task\` without running its prompt.`;
+const MCP_SERVER_UPDATE_BULLET = `- Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.`;
+const LATE_LOAD_BULLET = `- T3 tools may load late. Try the name once before you call it absent.`;
+
+const VISUALS_BULLET_HTML = `- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.`;
+const VISUALS_BULLET_PREVIEW = `- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`;
+
+const THREAD_LINK_TOOLS = [
+  "delegate_task",
+  "create_threads",
+  "t3_thread_launch",
+  "t3_thread_read",
+  "t3_thread_send",
+  "t3_thread_list",
+  "t3_thread_search",
+] as const;
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
-  `## T3 Code orchestration
-
-Ordinary coding tasks need no T3 tools.
-
-- ${
-    nativeSubagents
-      ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`.`
-      : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-  } Workflow only when asked.
-- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
-- As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
-  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
-- Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
-- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
-- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
-- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
-- Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
-- T3 tools may load late. Try the name once before you call it absent.`,
-  `### Visuals and preview
-
-- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a \`.png\` file and its path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<string> => [
+  [
+    ORCHESTRATION_HEADER,
+    "",
+    nativeSubagents ? DELEGATION_BULLET_SUBAGENTS : DELEGATION_BULLET_SUBAGENTS_NO_NATIVE,
+    DELEGATION_BULLET_CAPABILITIES,
+    DELEGATION_BULLET_REVIEWS,
+    DELEGATION_BULLET_WAIT,
+    DELEGATION_BULLET_CHILD,
+  ].join("\n"),
+  [
+    THREAD_BULLET_LAUNCH,
+    THREAD_BULLET_READ_AND_ORGANIZE,
+    ENV_BULLET_LINKS,
+    ENV_BULLET_LINK,
+    THREAD_BULLET_MENTION_LINK,
+    `- ${SECRET_SENTENCE} ${SCHEDULE_SENTENCE}`,
+    MCP_SERVER_UPDATE_BULLET,
+    LATE_LOAD_BULLET,
+  ].join("\n"),
+  `### Visuals and preview\n\n${VISUALS_BULLET_HTML}\n${VISUALS_BULLET_PREVIEW}`,
 ];
+
+export function hasAllowedPreviewTools(allowedTools: ReadonlySet<string> | undefined): boolean {
+  if (allowedTools === undefined) return true;
+  for (const name of allowedTools) {
+    if (name.startsWith("preview_")) return true;
+  }
+  return false;
+}
+
+export function hasAllowedDeviceTools(allowedTools: ReadonlySet<string> | undefined): boolean {
+  return isAnyMcpToolAllowed(allowedTools, T3_CODE_DEVICE_TOOLS);
+}
+
+/** Filters orchestration guidance to tools allowed by the active MCP policy. */
+export function t3OrchestrationSections(
+  allowedTools?: ReadonlySet<string>,
+  nativeSubagents = true,
+): ReadonlyArray<string> {
+  if (allowedTools === undefined) return t3CodeOrchestrationSections(nativeSubagents);
+
+  const delegationBullets: Array<string> = [];
+  if (isMcpToolAllowed(allowedTools, "delegate_task")) {
+    delegationBullets.push(
+      nativeSubagents ? DELEGATION_BULLET_SUBAGENTS : DELEGATION_BULLET_SUBAGENTS_NO_NATIVE,
+    );
+  }
+  if (isAnyMcpToolAllowed(allowedTools, ["orchestrator_capabilities", "delegate_task"])) {
+    delegationBullets.push(DELEGATION_BULLET_CAPABILITIES);
+  }
+  if (isAnyMcpToolAllowed(allowedTools, ["delegate_task", "task_cancel"])) {
+    delegationBullets.push(DELEGATION_BULLET_REVIEWS);
+  }
+  if (isAnyMcpToolAllowed(allowedTools, ["task_status", "task_cancel"])) {
+    delegationBullets.push(DELEGATION_BULLET_WAIT);
+  }
+  if (isMcpToolAllowed(allowedTools, "delegate_task")) {
+    delegationBullets.push(DELEGATION_BULLET_CHILD);
+  }
+
+  const threadBullets: Array<string> = [];
+  if (isAnyMcpToolAllowed(allowedTools, ["t3_thread_launch", "create_threads"])) {
+    threadBullets.push(THREAD_BULLET_LAUNCH);
+  }
+  const canRead = isMcpToolAllowed(allowedTools, "t3_thread_read");
+  const canOrganize = isMcpToolAllowed(allowedTools, "t3_thread_organize");
+  if (canRead && canOrganize) {
+    threadBullets.push(THREAD_BULLET_READ_AND_ORGANIZE);
+  } else if (canRead) {
+    threadBullets.push(THREAD_BULLET_READ_ONLY);
+  } else if (canOrganize) {
+    threadBullets.push(THREAD_BULLET_ORGANIZE_ONLY);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_environment_links")) {
+    threadBullets.push(ENV_BULLET_LINKS);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_environment_link")) {
+    threadBullets.push(ENV_BULLET_LINK);
+  }
+  if (isAnyMcpToolAllowed(allowedTools, THREAD_LINK_TOOLS)) {
+    threadBullets.push(THREAD_BULLET_MENTION_LINK);
+  }
+  const secretOrSchedule = [
+    ...(isMcpToolAllowed(allowedTools, "request_secret") ? [SECRET_SENTENCE] : []),
+    ...(isMcpToolAllowed(allowedTools, "schedule_task") ? [SCHEDULE_SENTENCE] : []),
+  ];
+  if (secretOrSchedule.length > 0) {
+    threadBullets.push(`- ${secretOrSchedule.join(" ")}`);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_mcp_server_update")) {
+    threadBullets.push(MCP_SERVER_UPDATE_BULLET);
+  }
+  if (allowedTools.size > 0) {
+    threadBullets.push(LATE_LOAD_BULLET);
+  }
+
+  const visualBullets: Array<string> = [];
+  if (isAnyMcpToolAllowed(allowedTools, ["html_preview", "html_render"])) {
+    visualBullets.push(VISUALS_BULLET_HTML);
+  }
+  if (hasAllowedPreviewTools(allowedTools)) {
+    visualBullets.push(VISUALS_BULLET_PREVIEW);
+  }
+
+  const sections: Array<string> = [];
+  if (delegationBullets.length > 0) {
+    sections.push(`${ORCHESTRATION_HEADER}\n\n${delegationBullets.join("\n")}`);
+    if (threadBullets.length > 0) {
+      sections.push(threadBullets.join("\n"));
+    }
+  } else if (threadBullets.length > 0) {
+    sections.push(`${ORCHESTRATION_HEADER}\n\n${threadBullets.join("\n")}`);
+  }
+  if (visualBullets.length > 0) {
+    sections.push(`### Visuals and preview\n\n${visualBullets.join("\n")}`);
+  }
+  return sections;
+}
+
+export function formatT3OrchestrationInstructions(allowedTools?: ReadonlySet<string>): string {
+  const sections = t3OrchestrationSections(allowedTools);
+  return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}\n`;
+}
 
 export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = `
 
@@ -81,6 +216,19 @@ export interface T3AcpInstructionState {
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly allowedTools?: ReadonlySet<string>;
+}
+
+function sameAllowedTools(
+  a: ReadonlySet<string> | undefined,
+  b: ReadonlySet<string> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.size !== b.size) return false;
+  for (const name of a) {
+    if (!b.has(name)) return false;
+  }
+  return true;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -95,19 +243,24 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
-    input.previousState.toolExposure === input.state.toolExposure
+    input.previousState.toolExposure === input.state.toolExposure &&
+    sameAllowedTools(input.previousState.allowedTools, input.state.allowedTools)
   ) {
     return input.prompt;
   }
+  const orchestrationText = formatT3OrchestrationInstructions(input.state.allowedTools).trim();
+  const includeBrowser = hasAllowedPreviewTools(input.state.allowedTools);
+  const includeDevice =
+    input.state.hasDeviceTools && hasAllowedDeviceTools(input.state.allowedTools);
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-          ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(includeBrowser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(includeDevice ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ...(orchestrationText.length > 0 ? [orchestrationText] : []),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -118,10 +271,12 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean) =>
-  hasDeviceTools
-    ? `${T3_CODE_ORCHESTRATION_INSTRUCTIONS}\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
-    : T3_CODE_ORCHESTRATION_INSTRUCTIONS;
+const orchestrationInstructions = (hasDeviceTools: boolean, allowedTools?: ReadonlySet<string>) => {
+  const base = formatT3OrchestrationInstructions(allowedTools);
+  return hasDeviceTools && hasAllowedDeviceTools(allowedTools)
+    ? `${base}\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
+    : base;
+};
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<t3_code_orchestration_instructions>${instructions.trim()}</t3_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -134,19 +289,21 @@ export function t3OrchestrationPrompt(input: {
   readonly hasDeviceTools: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly allowedTools?: ReadonlySet<string>;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
+  const includeDevice = input.hasDeviceTools && hasAllowedDeviceTools(input.allowedTools);
   const instructions = [
     !input.orchestrationDelivered
-      ? orchestrationInstructions(input.hasDeviceTools)
-      : input.hasDeviceTools && !input.deviceInstructionsDelivered
+      ? orchestrationInstructions(includeDevice, input.allowedTools)
+      : includeDevice && !input.deviceInstructionsDelivered
         ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
         : undefined,
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
-  ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
+  ].flatMap((part) => (part === undefined || part.trim().length === 0 ? [] : [part.trim()]));
   return instructions.length === 0
     ? input.prompt
     : prependT3OrchestrationInstructions(input.prompt, instructions.join("\n\n"));
@@ -155,6 +312,9 @@ export function t3OrchestrationPrompt(input: {
 export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
+  allowedTools?: ReadonlySet<string>,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+  if (!hasT3Mcp) return undefined;
+  const text = orchestrationInstructions(hasDeviceTools, allowedTools);
+  return text.trim().length > 0 ? text : undefined;
 }

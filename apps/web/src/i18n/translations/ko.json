@@ -21853,5 +21853,25 @@
   "b04d07a7e53f477b": "받아쓰기를 전사하는 OpenRouter 모델입니다.",
   "e7099a2abf7a2773": "tts 텍스트 음성 변환 소리 내어 읽기 음성 재생 Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["풀 리퀘스트 ", ["references"], " 감시 중"],
-  "8aa9ad39cfb09049": "릴레이가 이 환경의 에이전트 활동 업데이트를 제한하고 있습니다."
+  "8aa9ad39cfb09049": "릴레이가 이 환경의 에이전트 활동 업데이트를 제한하고 있습니다.",
+  "fccaa8ff78a2ddac": ["Upstream v", ["version"], " available (snoozed until ", ["date"], ")."],
+  "69f71d819573d6ee": [
+    "Upstream v",
+    ["version"],
+    " available. Click to view release or snooze 7 days."
+  ],
+  "7d84cd9ce9fd253c": "Terminal: Focus",
+  "688459596fe1b186": "Composer: Focus",
+  "2e14284bbab331c1": ["View v", ["version"]],
+  "0370c533ed997ac4": "View Release",
+  "f03e2a2785b0d567": ["Upstream v", ["version"], " available (notify-only fork build)."],
+  "b83812dcaadadf38": "Unsnooze",
+  "8c591f3b1142be5d": "Remind in 7d",
+  "f496cdf4f30a5553": "Copy on selection",
+  "9d9cb91813b1e29d": "Reset terminal copy on selection to default",
+  "1055aea848e628e9": "Automatically copy selected text in the terminal to the clipboard.",
+  "861c907c9a93de0c": "terminal clipboard highlight drag auto copy select",
+  "71550d08bd0848df": ["Upstream v", ["version"], " available"],
+  "839d6c3ef897fe99": "Fork build: rebase onto upstream and rebuild to update.",
+  "258887b177f2f7a6": "Remind in 7 days"
 }

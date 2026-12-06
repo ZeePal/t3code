@@ -1,4 +1,4 @@
-# MCP Listener & Policy
+# MCP Listener, Policy & Dynamic Instructions
 
 ## Dedicated MCP-Only HTTP Listener
 
@@ -52,3 +52,7 @@ Host file reads in `HtmlRender` and MCP tool handlers are also restricted to app
   }
 }
 ```
+
+## Dynamic MCP Instructions
+
+When `mcp-policy.json` is active, `McpSessionRegistry` attaches `allowedTools` to each provider's `McpProviderSessionConfig`. Instruction builders (`orchestrationInstructions.ts`, `runtimeInstructions.ts`, and provider adapters) filter out guidance for disallowed tools (e.g. `preview_*`, `device_*`, `request_secret`, `schedule_task`, `t3_environment_link*`, `pull_request_*`, `t3_feedback`, `t3_background_wait`, `send_to_user`) so agents only receive instructions for tools they can actually call.

@@ -299,6 +299,10 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  /** True for fork/unconfigured-feed builds that check upstream releases without downloading or installing. */
+  notifyOnly?: true;
+  /** ISO timestamp until which update notifications are snoozed (e.g., 7-day backoff). */
+  snoozedUntil?: string;
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -344,6 +348,8 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  notifyOnly: Schema.optionalKey(Schema.Literal(true)),
+  snoozedUntil: Schema.optionalKey(Schema.String),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({
@@ -1247,6 +1253,8 @@ export interface DesktopBridge {
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
+  /** Snooze update notifications for `days` (default 7), or pass `0` to unsnooze. */
+  snoozeUpdateNotification?: (days?: number) => Promise<DesktopUpdateState>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;

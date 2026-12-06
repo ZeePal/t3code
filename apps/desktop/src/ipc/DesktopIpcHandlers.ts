@@ -39,6 +39,7 @@ import {
   getUpdateState,
   installUpdate,
   setUpdateChannel,
+  snoozeUpdateNotification,
 } from "./methods/updates.ts";
 import {
   getAppBranding,
@@ -184,6 +185,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(downloadUpdate);
   yield* ipc.handle(installUpdate);
   yield* ipc.handle(checkForUpdate);
+  yield* ipc.handle(snoozeUpdateNotification);
   yield* ipc.handle(getCliCommandState);
   yield* ipc.handle(installCliCommand);
   yield* ipc.handle(uninstallCliCommand);

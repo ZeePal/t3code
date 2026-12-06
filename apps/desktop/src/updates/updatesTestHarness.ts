@@ -243,6 +243,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
                     }),
                   ),
                 ),
+          setUpdateSnoozedUntil: (snoozedUntil) =>
+            Effect.sync(() => {
+              const normalized = snoozedUntil?.trim() || null;
+              const changed = testSettings.updateSnoozedUntil !== normalized;
+              testSettings = { ...testSettings, updateSnoozedUntil: normalized };
+              return { settings: testSettings, changed };
+            }),
           setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
           setWslDistro: () => Effect.die("unexpected WSL distro change"),
           setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
