@@ -804,3 +804,14 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 });
+
+describe("isUpstreamReleaseNewer", () => {
+  it("ignores custom fork suffixes when comparing stable upstream releases", () => {
+    assert.isFalse(DesktopUpdates.isUpstreamReleaseNewer("0.1.14", "0.1.14-zeepal"));
+    assert.isFalse(DesktopUpdates.isUpstreamReleaseNewer("0.1.14", "0.1.14-zeepal.1"));
+    assert.isFalse(DesktopUpdates.isUpstreamReleaseNewer("0.1.13", "0.1.14-zeepal"));
+    assert.isTrue(DesktopUpdates.isUpstreamReleaseNewer("0.1.15", "0.1.14-zeepal"));
+    assert.isTrue(DesktopUpdates.isUpstreamReleaseNewer("0.1.14", "0.1.14-nightly.20261205.5772"));
+    assert.isFalse(DesktopUpdates.isUpstreamReleaseNewer("", "0.1.14-zeepal"));
+  });
+});

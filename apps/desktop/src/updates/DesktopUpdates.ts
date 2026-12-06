@@ -47,8 +47,8 @@ import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
   reduceDesktopUpdateStateOnCheckFailure,
@@ -307,6 +307,22 @@ function summarizeCause(cause: unknown, depth: number): string {
   const nested =
     error.cause === undefined ? "" : `; caused by ${summarizeCause(error.cause, depth + 1)}`;
   return `${errorTag(cause)}${code}${message}${nested}`;
+}
+
+// Fork builds append custom suffixes (e.g. 0.1.14-zeepal) that SemVer ranks below 0.1.14.
+export function isUpstreamReleaseNewer(latestVersion: string, currentVersion: string): boolean {
+  const normalizedLatest = latestVersion.trim();
+  if (normalizedLatest.length === 0) {
+    return false;
+  }
+  let comparableCurrent = currentVersion;
+  if (cliReleaseChannelOf(currentVersion) === "stable") {
+    const parsed = parseSemver(currentVersion);
+    if (parsed !== null) {
+      comparableCurrent = `${parsed.major}.${parsed.minor}.${parsed.patch}`;
+    }
+  }
+  return compareSemverVersions(normalizedLatest, comparableCurrent) > 0;
 }
 
 export function describeUpdateErrorCause(cause: unknown): string {
@@ -663,10 +679,7 @@ export const make = Effect.gen(function* () {
     }
 
     const latestVersion = fetched.success.tag_name.replace(/^v/i, "").trim();
-    if (
-      latestVersion.length > 0 &&
-      compareSemverVersions(latestVersion, environment.appVersion) > 0
-    ) {
+    if (isUpstreamReleaseNewer(latestVersion, environment.appVersion)) {
       const notes = normalizeDesktopUpdateReleaseNotes(
         fetched.success.body ?? undefined,
         latestVersion,
