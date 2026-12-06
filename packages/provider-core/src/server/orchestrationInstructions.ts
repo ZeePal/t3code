@@ -2,15 +2,64 @@ import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy"
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
+import { isAnyMcpToolAllowed, isMcpToolAllowed } from "./mcpSession.ts";
+
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
-const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
-`;
+const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.`;
+
+const ORCHESTRATION_HEADER = `## T3 Code orchestration
+
+Ordinary coding tasks need no T3 tools.`;
+
+const DELEGATION_BULLET_SUBAGENTS = `- Subagents: use your native tool for a child on your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or when named. Background agent: \`delegate_task\`, never a background \`Agent\`. Send async \`delegate_task\`s before any blocking \`Agent\`. Workflow only when asked.`;
+const DELEGATION_BULLET_SUBAGENTS_NO_NATIVE = `- Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout. Workflow only when asked.`;
+const DELEGATION_BULLET_CAPABILITIES = `- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.`;
+const DELEGATION_BULLET_REVIEWS = [
+  `- Reviews and re-checks: a new \`delegate_task\` by default, with original brief, prior findings and objections.`,
+  `- User wants to keep working with a reviewer: \`t3_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.`,
+  `- Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into the task or follow-up, plus new files and uncommitted edits.`,
+  `- Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.`,
+].join("\n");
+const DELEGATION_BULLET_WAIT = `- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.`;
+const DELEGATION_BULLET_CHILD = `- Subagent or child: do the work yourself. No subagents unless your task says to.`;
+
+const THREAD_BULLET_LAUNCH = `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.`;
+const THREAD_READ_SENTENCE = `Given a thread id, \`t3_thread_read\` it before you answer about it.`;
+const THREAD_COMPACTION_SENTENCE = `To look back past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it.`;
+const THREAD_ORGANIZE_SENTENCE = `Asked to settle a thread, this one too: \`t3_thread_organize\`.`;
+const THREAD_BULLET_READ_AND_ORGANIZE = `- ${THREAD_READ_SENTENCE} ${THREAD_COMPACTION_SENTENCE} ${THREAD_ORGANIZE_SENTENCE}`;
+const ENV_BULLET_LINKS = `- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.`;
+const ENV_BULLET_LINK = `- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.`;
+const THREAD_BULLET_MENTION_LINK = `- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.`;
+const SECRET_SENTENCE = `A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg).`;
+const SCHEDULE_SENTENCE = `Asked only to schedule: \`schedule_task\` without running its prompt.`;
+const MCP_SERVER_UPDATE_BULLET = `- Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.`;
+const sidebarRowsThemeBullet = (themeRouting: boolean) =>
+  `- ${
+    // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
+    themeRouting
+      ? `Asked by name to change what T3 Code's own sidebar thread rows show: \`t3_theme_set\` does that too`
+      : `\`t3_theme_set\` also arranges T3 Code's own sidebar thread rows. Asked by name to change what they show: use it`
+  }, never settings.json, and T3's source only when asked to edit it. Any other sidebar is the project's: edit its files.`;
+const LATE_LOAD_BULLET = `- T3 tools may load late. Try the name once before calling it absent.`;
+
+const VISUALS_BULLET_HTML = `- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.`;
+const VISUALS_BULLET_PREVIEW = `- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`;
+
+const THREAD_LINK_TOOLS = [
+  "delegate_task",
+  "create_threads",
+  "t3_thread_launch",
+  "t3_thread_read",
+  "t3_thread_send",
+  "t3_thread_list",
+  "t3_thread_search",
+] as const;
 
 // Without it Haiku wrote WidgetKit code into an empty project. Only servers with the
 // `home_widgets` feature flag serve `t3_widget_set`, so only they carry it.
-const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_widget_set\`, never widget code. Code only for a widget their project's app ships.
-`;
+const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_widget_set\`, never widget code. Code only for a widget their project's app ships.`;
 
 export interface T3CodeOrchestrationOptions {
   readonly themeRouting?: boolean;
@@ -22,41 +71,149 @@ export const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   { themeRouting = false, widgetRouting = false }: T3CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [
-  `## T3 Code orchestration
-
-Ordinary coding tasks need no T3 tools.
-
-- ${
-    nativeSubagents
-      ? `Subagents: use your native tool for a child on your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or when named. Background agent: \`delegate_task\`, never a background \`Agent\`. Send async \`delegate_task\`s before any blocking \`Agent\`.`
-      : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
-  } Workflow only when asked.
-- Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Reviews and re-checks: a new \`delegate_task\` by default, with original brief, prior findings and objections.
-- User wants to keep working with a reviewer: \`t3_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.
-- Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into the task or follow-up, plus new files and uncommitted edits.
-- Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
-- Subagent or child: do the work yourself. No subagents unless your task says to.`,
-  `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
-- Given a thread id, \`t3_thread_read\` it before you answer about it. To look back past a compaction, \`t3_thread_read\` this thread (id: \`t3_thread_list\`), never a transcript file, even if the summary names it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
-- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to T3 tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat.
-- In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
-- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. If \`sudo -n\` needs a password, reuse this thread's valid sudo file (<24h, same user@host), else \`delivery: "file"\`. \`sudo -S -p '' <cmd> < "$file"\` (other input: file arg). Asked only to schedule: \`schedule_task\` without running its prompt.
-- Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
-${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
-    // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
-    themeRouting
-      ? `Asked by name to change what T3 Code's own sidebar thread rows show: \`t3_theme_set\` does that too`
-      : `\`t3_theme_set\` also arranges T3 Code's own sidebar thread rows. Asked by name to change what they show: use it`
-  }, never settings.json, and T3's source only when asked to edit it. Any other sidebar is the project's: edit its files.
-- T3 tools may load late. Try the name once before calling it absent.`,
-  `### Visuals and preview
-
-- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+  [
+    ORCHESTRATION_HEADER,
+    "",
+    nativeSubagents ? DELEGATION_BULLET_SUBAGENTS : DELEGATION_BULLET_SUBAGENTS_NO_NATIVE,
+    DELEGATION_BULLET_CAPABILITIES,
+    DELEGATION_BULLET_REVIEWS,
+    DELEGATION_BULLET_WAIT,
+    DELEGATION_BULLET_CHILD,
+  ].join("\n"),
+  [
+    THREAD_BULLET_LAUNCH,
+    THREAD_BULLET_READ_AND_ORGANIZE,
+    ENV_BULLET_LINKS,
+    ENV_BULLET_LINK,
+    THREAD_BULLET_MENTION_LINK,
+    `- ${SECRET_SENTENCE} ${SCHEDULE_SENTENCE}`,
+    MCP_SERVER_UPDATE_BULLET,
+    ...(widgetRouting ? [WIDGET_ROUTING] : []),
+    ...(themeRouting ? [THEME_ROUTING] : []),
+    sidebarRowsThemeBullet(themeRouting),
+    LATE_LOAD_BULLET,
+  ].join("\n"),
+  `### Visuals and preview\n\n${VISUALS_BULLET_HTML}\n${VISUALS_BULLET_PREVIEW}`,
 ];
+
+export function hasAllowedPreviewTools(allowedTools: ReadonlySet<string> | undefined): boolean {
+  if (allowedTools === undefined) return true;
+  for (const name of allowedTools) {
+    if (name.startsWith("preview_")) return true;
+  }
+  return false;
+}
+
+export function hasAllowedDeviceTools(allowedTools: ReadonlySet<string> | undefined): boolean {
+  return isAnyMcpToolAllowed(allowedTools, T3_CODE_DEVICE_TOOLS);
+}
+
+/** Filters orchestration guidance to tools allowed by the active MCP policy. */
+export function t3OrchestrationSections(
+  allowedTools?: ReadonlySet<string>,
+  nativeSubagents = true,
+  { themeRouting = false, widgetRouting = false }: T3CodeOrchestrationOptions = {},
+): ReadonlyArray<string> {
+  if (allowedTools === undefined) {
+    return t3CodeOrchestrationSections(nativeSubagents, { themeRouting, widgetRouting });
+  }
+
+  const delegationBullets: Array<string> = [];
+  if (isMcpToolAllowed(allowedTools, "delegate_task")) {
+    delegationBullets.push(
+      nativeSubagents ? DELEGATION_BULLET_SUBAGENTS : DELEGATION_BULLET_SUBAGENTS_NO_NATIVE,
+    );
+  }
+  if (isAnyMcpToolAllowed(allowedTools, ["orchestrator_capabilities", "delegate_task"])) {
+    delegationBullets.push(DELEGATION_BULLET_CAPABILITIES);
+  }
+  if (isAnyMcpToolAllowed(allowedTools, ["delegate_task", "task_cancel"])) {
+    delegationBullets.push(DELEGATION_BULLET_REVIEWS);
+  }
+  if (isAnyMcpToolAllowed(allowedTools, ["task_status", "task_cancel"])) {
+    delegationBullets.push(DELEGATION_BULLET_WAIT);
+  }
+  if (isMcpToolAllowed(allowedTools, "delegate_task")) {
+    delegationBullets.push(DELEGATION_BULLET_CHILD);
+  }
+
+  const threadBullets: Array<string> = [];
+  if (isAnyMcpToolAllowed(allowedTools, ["t3_thread_launch", "create_threads"])) {
+    threadBullets.push(THREAD_BULLET_LAUNCH);
+  }
+  const canRead = isMcpToolAllowed(allowedTools, "t3_thread_read");
+  const canList = isMcpToolAllowed(allowedTools, "t3_thread_list");
+  const canOrganize = isMcpToolAllowed(allowedTools, "t3_thread_organize");
+  const readOrganizeParts = [
+    ...(canRead ? [THREAD_READ_SENTENCE] : []),
+    ...(canRead && canList ? [THREAD_COMPACTION_SENTENCE] : []),
+    ...(canOrganize ? [THREAD_ORGANIZE_SENTENCE] : []),
+  ];
+  if (readOrganizeParts.length > 0) {
+    threadBullets.push(`- ${readOrganizeParts.join(" ")}`);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_environment_links")) {
+    threadBullets.push(ENV_BULLET_LINKS);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_environment_link")) {
+    threadBullets.push(ENV_BULLET_LINK);
+  }
+  if (isAnyMcpToolAllowed(allowedTools, THREAD_LINK_TOOLS)) {
+    threadBullets.push(THREAD_BULLET_MENTION_LINK);
+  }
+  const secretOrSchedule = [
+    ...(isMcpToolAllowed(allowedTools, "request_secret") ? [SECRET_SENTENCE] : []),
+    ...(isMcpToolAllowed(allowedTools, "schedule_task") ? [SCHEDULE_SENTENCE] : []),
+  ];
+  if (secretOrSchedule.length > 0) {
+    threadBullets.push(`- ${secretOrSchedule.join(" ")}`);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_mcp_server_update")) {
+    threadBullets.push(MCP_SERVER_UPDATE_BULLET);
+  }
+  if (widgetRouting && isMcpToolAllowed(allowedTools, "t3_widget_set")) {
+    threadBullets.push(WIDGET_ROUTING);
+  }
+  if (themeRouting && isAnyMcpToolAllowed(allowedTools, ["t3_theme_read", "t3_theme_set"])) {
+    threadBullets.push(THEME_ROUTING);
+  }
+  if (isMcpToolAllowed(allowedTools, "t3_theme_set")) {
+    threadBullets.push(sidebarRowsThemeBullet(themeRouting));
+  }
+  if (allowedTools.size > 0) {
+    threadBullets.push(LATE_LOAD_BULLET);
+  }
+
+  const visualBullets: Array<string> = [];
+  if (isAnyMcpToolAllowed(allowedTools, ["html_preview", "html_render"])) {
+    visualBullets.push(VISUALS_BULLET_HTML);
+  }
+  if (hasAllowedPreviewTools(allowedTools)) {
+    visualBullets.push(VISUALS_BULLET_PREVIEW);
+  }
+
+  const sections: Array<string> = [];
+  if (delegationBullets.length > 0) {
+    sections.push(`${ORCHESTRATION_HEADER}\n\n${delegationBullets.join("\n")}`);
+    if (threadBullets.length > 0) {
+      sections.push(threadBullets.join("\n"));
+    }
+  } else if (threadBullets.length > 0) {
+    sections.push(`${ORCHESTRATION_HEADER}\n\n${threadBullets.join("\n")}`);
+  }
+  if (visualBullets.length > 0) {
+    sections.push(`### Visuals and preview\n\n${visualBullets.join("\n")}`);
+  }
+  return sections;
+}
+
+export function formatT3OrchestrationInstructions(
+  allowedTools?: ReadonlySet<string>,
+  options: T3CodeOrchestrationOptions = {},
+): string {
+  const sections = t3OrchestrationSections(allowedTools, true, options);
+  return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}\n`;
+}
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
 
@@ -112,18 +269,36 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly allowedTools?: ReadonlySet<string>;
+}
+
+function sameAllowedTools(
+  a: ReadonlySet<string> | undefined,
+  b: ReadonlySet<string> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.size !== b.size) return false;
+  for (const name of a) {
+    if (!b.has(name)) return false;
+  }
+  return true;
 }
 
 export function t3AcpInstructions(state: T3AcpInstructionState): string {
+  const orchestrationText = formatT3OrchestrationInstructions(state.allowedTools).trim();
+  const includeBrowser =
+    state.hasBrowserTools && hasAllowedPreviewTools(state.allowedTools);
+  const includeDevice =
+    state.hasDeviceTools && hasAllowedDeviceTools(state.allowedTools);
   return [
     state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(state.hasT3Mcp
       ? [
-          ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-          ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
-          T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          ...(includeBrowser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
+          ...(includeDevice ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ...(orchestrationText.length > 0 ? [orchestrationText] : []),
           ...(state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -144,7 +319,8 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure
+    input.previousState.toolExposure === input.state.toolExposure &&
+    sameAllowedTools(input.previousState.allowedTools, input.state.allowedTools)
   ) {
     return input.prompt;
   }
@@ -212,10 +388,22 @@ export function stripT3PromptInstructions(text: string): string {
   return end === -1 ? text : text.slice(0, end);
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-  (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-  (hasDeviceTools ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  allowedTools?: ReadonlySet<string>,
+) => {
+  const base = formatT3OrchestrationInstructions(allowedTools);
+  const browser =
+    hasBrowserTools && hasAllowedPreviewTools(allowedTools)
+      ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n`
+      : "";
+  const device =
+    hasDeviceTools && hasAllowedDeviceTools(allowedTools)
+      ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
+      : "";
+  return `${base}${browser}${device}`;
+};
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<t3_code_orchestration_instructions>${instructions.trim()}</t3_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -230,24 +418,27 @@ export function t3OrchestrationPrompt(input: {
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  readonly allowedTools?: ReadonlySet<string>;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
+  const includeBrowser = input.hasBrowserTools && hasAllowedPreviewTools(input.allowedTools);
+  const includeDevice = input.hasDeviceTools && hasAllowedDeviceTools(input.allowedTools);
   const instructions = [
     ...(input.orchestrationDelivered
       ? [
-          input.hasBrowserTools && !input.browserInstructionsDelivered
+          includeBrowser && !input.browserInstructionsDelivered
             ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
             : undefined,
-          input.hasDeviceTools && !input.deviceInstructionsDelivered
+          includeDevice && !input.deviceInstructionsDelivered
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [orchestrationInstructions(includeDevice, includeBrowser, input.allowedTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
-  ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
+  ].flatMap((part) => (part === undefined || part.trim().length === 0 ? [] : [part.trim()]));
   return instructions.length === 0
     ? input.prompt
     : prependT3OrchestrationInstructions(input.prompt, instructions.join("\n\n"));
@@ -257,6 +448,9 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  allowedTools?: ReadonlySet<string>,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  if (!hasT3Mcp) return undefined;
+  const text = orchestrationInstructions(hasDeviceTools, hasBrowserTools, allowedTools);
+  return text.trim().length > 0 ? text : undefined;
 }

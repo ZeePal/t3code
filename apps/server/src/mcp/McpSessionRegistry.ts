@@ -179,6 +179,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         next.set(tokenHash, { tokenHash, scope, lastAlive: issuedAlive, expired: false });
         return { records: next };
       });
+      const policyAllowsPreview =
+        mcpPolicy === undefined ||
+        Array.from(mcpPolicy.allowedTools).some((name) => name.startsWith("preview_"));
       return {
         config: {
           environmentId,
@@ -187,8 +190,9 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerInstanceId: scope.thread.providerInstanceId,
           endpoint,
           authorizationHeader: `Bearer ${rawToken}`,
-          browserToolsAvailable: scope.capabilities.has("preview"),
+          browserToolsAvailable: scope.capabilities.has("preview") && policyAllowsPreview,
           capabilities: scope.capabilities,
+          ...(mcpPolicy === undefined ? {} : { allowedTools: mcpPolicy.allowedTools }),
         },
       };
     },

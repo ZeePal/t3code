@@ -25,12 +25,14 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as DesktopAlwaysOn from "../backend/DesktopAlwaysOn.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
@@ -80,6 +82,29 @@ const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
+const UPSTREAM_RELEASES_LATEST_URL =
+  "https://api.github.com/repos/pingdotgg/t3code/releases/latest";
+const UPSTREAM_CHECK_TIMEOUT = Duration.seconds(15);
+
+const GitHubLatestRelease = Schema.Struct({
+  tag_name: Schema.String,
+  body: Schema.optional(Schema.NullOr(Schema.String)),
+  published_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const fetchUpstreamLatestRelease = Effect.fn("desktop.updates.fetchUpstreamLatestRelease")(
+  function* (appVersion: string) {
+    const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+    const request = HttpClientRequest.get(UPSTREAM_RELEASES_LATEST_URL).pipe(
+      HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+      HttpClientRequest.setHeader("User-Agent", `t3code-desktop/${appVersion}`),
+    );
+    const response = yield* client.execute(request).pipe(Effect.timeout(UPSTREAM_CHECK_TIMEOUT));
+    return yield* HttpClientResponse.schemaBodyJson(GitHubLatestRelease)(response);
+  },
+  Effect.scoped,
+  Effect.provide(FetchHttpClient.layer),
+);
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
@@ -249,6 +274,7 @@ export class DesktopUpdates extends Context.Service<
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
+    readonly snoozeNotification: (days: number) => Effect.Effect<DesktopUpdateState>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
 
@@ -445,6 +471,7 @@ export const make = Effect.gen(function* () {
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
+  const notifyOnlyRef = yield* Ref.make(false);
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   let previousInstallTarget: string | undefined;
@@ -650,6 +677,90 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const activeSnoozedUntil = Effect.gen(function* () {
+    const settings = yield* desktopSettings.get;
+    const raw = settings.updateSnoozedUntil;
+    if (raw === null) return undefined;
+    const parsed = Date.parse(raw);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    return Number.isFinite(parsed) && parsed > nowMs ? raw : undefined;
+  });
+
+  const withSnooze = (
+    state: DesktopUpdateState,
+    snoozedUntil: string | undefined,
+  ): DesktopUpdateState => {
+    const { snoozedUntil: _prev, ...rest } = state;
+    return snoozedUntil === undefined ? rest : { ...rest, snoozedUntil };
+  };
+
+  const checkUpstreamNotifyOnly = Effect.fn("desktop.updates.checkUpstreamNotifyOnly")(function* (
+    reason: string,
+  ) {
+    yield* logUpdaterInfo("checking upstream GitHub releases (notify-only)", { reason });
+    const checkedAt = yield* currentIsoTimestamp;
+    const snoozedUntil = yield* activeSnoozedUntil;
+    const fetched = yield* fetchUpstreamLatestRelease(environment.appVersion).pipe(Effect.result);
+
+    if (Result.isFailure(fetched)) {
+      const message = `Failed to check upstream releases: ${describeUpdateErrorCause(fetched.failure)}`;
+      yield* updateState((current) =>
+        withSnooze(
+          {
+            ...reduceDesktopUpdateStateOnCheckFailure(current, message, checkedAt),
+            notifyOnly: true,
+          },
+          snoozedUntil,
+        ),
+      );
+      yield* logUpdaterWarning(message, { reason });
+      return true;
+    }
+
+    const latestVersion = fetched.success.tag_name.replace(/^v/i, "").trim();
+    if (
+      latestVersion.length > 0 &&
+      compareSemverVersions(latestVersion, environment.appVersion) > 0
+    ) {
+      const notes = normalizeDesktopUpdateReleaseNotes(
+        fetched.success.body ?? undefined,
+        latestVersion,
+        "latest",
+      );
+      yield* updateState((current) =>
+        withSnooze(
+          {
+            ...reduceDesktopUpdateStateOnUpdateAvailable(
+              current,
+              latestVersion,
+              checkedAt,
+              notes.releaseNotes,
+              notes.omittedReleaseCount,
+            ),
+            notifyOnly: true,
+          },
+          snoozedUntil,
+        ),
+      );
+      yield* logUpdaterInfo("upstream stable update available (notify-only)", {
+        currentVersion: environment.appVersion,
+        latestVersion,
+      });
+      return true;
+    }
+
+    yield* updateState((current) =>
+      withSnooze(
+        {
+          ...reduceDesktopUpdateStateOnNoUpdate(current, checkedAt),
+          notifyOnly: true,
+        },
+        snoozedUntil,
+      ),
+    );
+    return true;
+  });
+
   // The flag is shared updater state, so callers flip it only while holding a reservation.
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
@@ -692,6 +803,9 @@ export const make = Effect.gen(function* () {
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
+      }
+      if (yield* Ref.get(notifyOnlyRef)) {
+        return yield* checkUpstreamNotifyOnly(reason);
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
@@ -1632,6 +1746,36 @@ export const make = Effect.gen(function* () {
       }
 
       const settings = yield* desktopSettings.get;
+      const hasFeedConfig = yield* hasUpdateFeedConfig;
+      const isNotifyOnly =
+        !hasFeedConfig &&
+        !environment.isDevelopment &&
+        environment.isPackaged &&
+        policy.mode !== "off" &&
+        !config.disableAutoUpdate;
+      yield* Ref.set(notifyOnlyRef, isNotifyOnly);
+      if (isNotifyOnly) {
+        yield* Ref.set(desktopState.canInstallUpdates, false);
+        yield* Ref.set(updaterConfiguredRef, true);
+        const snoozedUntil = yield* activeSnoozedUntil;
+        yield* setState(
+          withSnooze(
+            {
+              ...createInitialDesktopUpdateState(
+                environment.appVersion,
+                environment.runtimeInfo,
+                "latest",
+              ),
+              enabled: true,
+              status: "idle",
+              notifyOnly: true,
+            },
+            snoozedUntil,
+          ),
+        );
+        yield* startUpdatePollers;
+        return;
+      }
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(
@@ -1785,6 +1929,13 @@ export const make = Effect.gen(function* () {
       };
     }),
     download: Effect.gen(function* () {
+      if (yield* Ref.get(notifyOnlyRef)) {
+        return {
+          accepted: false,
+          completed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
       const result = yield* downloadAvailableUpdate("explicit");
       return {
         accepted: result.accepted,
@@ -1792,11 +1943,45 @@ export const make = Effect.gen(function* () {
         state: yield* Ref.get(updateStateRef),
       };
     }).pipe(Effect.withSpan("desktop.updates.download")),
-    install: installWithExpectedVersion().pipe(
-      Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
-    ),
-    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
-      return installWithExpectedVersion(expectedVersion);
+    install: Effect.gen(function* () {
+      if (yield* Ref.get(notifyOnlyRef)) {
+        return {
+          accepted: false,
+          completed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      const { accepted, completed, state } = yield* installWithExpectedVersion();
+      return { accepted, completed, state };
+    }),
+    installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function* (expectedVersion) {
+      if (yield* Ref.get(notifyOnlyRef)) {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      return yield* installWithExpectedVersion(expectedVersion);
+    }),
+    snoozeNotification: Effect.fn("desktop.updates.snoozeNotification")(function* (days: number) {
+      const normalizedDays =
+        Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 365) : 0;
+      const snoozedUntil =
+        normalizedDays > 0
+          ? DateTime.formatIso(
+              DateTime.addDuration(yield* DateTime.now, Duration.days(normalizedDays)),
+            )
+          : null;
+      yield* desktopSettings.setUpdateSnoozedUntil(snoozedUntil).pipe(
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not persist update notification snooze.", {
+            errorTag: error._tag,
+          }),
+        ),
+      );
+      return yield* updateState((current) => withSnooze(current, snoozedUntil ?? undefined));
     }),
   });
 });
