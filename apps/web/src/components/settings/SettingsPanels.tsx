@@ -48,8 +48,10 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  isDesktopUpdateSnoozed,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -233,6 +235,14 @@ function AboutVersionSection() {
 
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
+    if (action === "notify") {
+      const releaseUrl = getDesktopUpdateReleaseUrl(updateState?.availableVersion ?? null);
+      if (releaseUrl) {
+        void bridge.openExternal(releaseUrl);
+      }
+      return;
+    }
+
     if (action === "download") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: false });
       return;
@@ -340,7 +350,13 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  const actionLabel: Record<string, string> = {
+    download: gt`Download`,
+    install: gt`Install`,
+    notify: updateState?.availableVersion
+      ? gt`View v${{ version: updateState.availableVersion }}`
+      : gt`View Release`,
+  };
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -349,10 +365,21 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  const isUpdateSnoozed = isDesktopUpdateSnoozed(updateState);
   const description =
-    action === "download" || action === "install"
-      ? gt`Update available.`
-      : (disabledReason ?? gt`Current version of the application.`);
+    action === "notify" && updateState?.availableVersion
+      ? isUpdateSnoozed && updateState.snoozedUntil
+        ? gt`Upstream v${{ version: updateState.availableVersion }} available (snoozed until ${{ date: new Date(updateState.snoozedUntil).toLocaleDateString() }}).`
+        : gt`Upstream v${{ version: updateState.availableVersion }} available (notify-only fork build).`
+      : action === "download" || action === "install"
+        ? gt`Update available.`
+        : (disabledReason ?? gt`Current version of the application.`);
+
+  const handleToggleUpdateSnooze = () => {
+    const bridge = window.desktopBridge;
+    if (!bridge?.snoozeUpdateNotification) return;
+    void bridge.snoozeUpdateNotification(isUpdateSnoozed ? 0 : 7);
+  };
 
   return (
     <>
@@ -362,21 +389,28 @@ function AboutVersionSection() {
         description={description}
         managed={updatesDenial}
         control={
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={buttonDisabled || isUpdateActionPending}
-                  onClick={handleButtonClick}
-                >
-                  {buttonLabel}
-                </Button>
-              }
-            />
-            {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
-          </Tooltip>
+          <div className="flex items-center gap-2">
+            {action === "notify" && window.desktopBridge?.snoozeUpdateNotification ? (
+              <Button size="sm" variant="ghost" onClick={handleToggleUpdateSnooze}>
+                {isUpdateSnoozed ? gt`Unsnooze` : gt`Remind in 7d`}
+              </Button>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={buttonDisabled || isUpdateActionPending}
+                    onClick={handleButtonClick}
+                  >
+                    {buttonLabel}
+                  </Button>
+                }
+              />
+              {buttonTooltip ? <TooltipPopup>{buttonTooltip}</TooltipPopup> : null}
+            </Tooltip>
+          </div>
         }
       />
       {hasDesktopBridge ? (
@@ -664,7 +698,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Terminal close confirmation`]
       : []),
     ...(settings.terminalCopyOnSelection !== DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection
-      ? [gt("Copy on selection")]
+      ? [gt`Copy on selection`]
       : []),
     ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
       ? [gt`Delete confirmation`]

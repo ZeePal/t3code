@@ -5,6 +5,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   installDesktopUpdate,
+  isDesktopUpdateSnoozed,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -88,5 +89,36 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("notifyOnly and snooze", () => {
+  it("resolves notify action for notify-only available updates", () => {
+    expect(
+      resolveDesktopUpdateButtonAction({
+        ...baseState,
+        notifyOnly: true,
+        status: "available",
+        availableVersion: "0.1.14",
+      }),
+    ).toBe("notify");
+    expect(
+      resolveDesktopUpdateButtonAction({
+        ...baseState,
+        notifyOnly: true,
+        status: "up-to-date",
+      }),
+    ).toBe("none");
+  });
+
+  it("checks snoozedUntil against current time", () => {
+    const now = Date.parse("2026-12-06T00:00:00.000Z");
+    expect(
+      isDesktopUpdateSnoozed({ ...baseState, snoozedUntil: "2026-12-13T00:00:00.000Z" }, now),
+    ).toBe(true);
+    expect(
+      isDesktopUpdateSnoozed({ ...baseState, snoozedUntil: "2026-12-05T23:59:59.000Z" }, now),
+    ).toBe(false);
+    expect(isDesktopUpdateSnoozed(baseState, now)).toBe(false);
   });
 });

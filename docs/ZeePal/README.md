@@ -4,8 +4,8 @@ Custom fork of `pingdotgg/t3code` maintained on the `custom/stable` default bran
 
 ## Customizations
 
-- [MCP Listener & Policy](./mcp-listener-and-policy.md) — Dedicated bindable `/mcp` HTTP listener, default-deny `mcp-policy.json`, and lineage/path hardening.
-- [Desktop & Web Customizations](./desktop-and-web.md) — Terminal copy-on-selection and terminal/composer focus shortcuts.
+- [MCP Listener, Policy & Dynamic Instructions](./mcp-listener-and-policy.md) — Dedicated bindable `/mcp` HTTP listener, default-deny `mcp-policy.json`, lineage/path hardening, and policy-filtered agent instructions.
+- [Desktop & Web Customizations](./desktop-and-web.md) — Notify-only upstream update checker with 7-day snooze, terminal copy-on-selection, and terminal/composer focus shortcuts.
 
 ## Branching & Upgrade Process
 
@@ -16,7 +16,7 @@ Custom fork of `pingdotgg/t3code` maintained on the `custom/stable` default bran
 
 ```sh
 git fetch upstream --tags
-git rebase --onto v0.1.14 v0.1.13 custom/stable
+git rebase --onto v0.1.15 v0.1.14 custom/stable
 git push --force-with-lease origin custom/stable
 ```
 
