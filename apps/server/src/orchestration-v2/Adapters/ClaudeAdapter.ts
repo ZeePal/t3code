@@ -257,10 +257,13 @@ import {
 } from "../../provider/claudeUsageLimits.ts";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
+  formatT3OrchestrationInstructions,
+  hasAllowedDeviceTools,
+  hasAllowedPreviewTools,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-  t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { isMcpToolAllowed } from "@t3tools/provider-core/server/mcpSession";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -2726,6 +2729,8 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  /** When an MCP policy is active, the exact set of allowed T3 MCP tool names. */
+  readonly allowedMcpTools?: ReadonlySet<string>;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2834,8 +2839,13 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const browserInstructions =
-    input.mcpServers !== undefined && input.browserToolsAvailable === true;
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+    input.mcpServers !== undefined &&
+    input.browserToolsAvailable === true &&
+    hasAllowedPreviewTools(input.allowedMcpTools);
+  const deviceInstructions =
+    input.mcpServers !== undefined &&
+    input.deviceToolsAvailable === true &&
+    hasAllowedDeviceTools(input.allowedMcpTools);
   const environment =
     input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
@@ -2897,15 +2907,20 @@ export function makeClaudeQueryOptions(input: {
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
+          ...(input.allowedMcpTools === undefined ? {} : { allowedTools: input.allowedMcpTools }),
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
-            : t3CodeOrchestrationInstructions({
+            : formatT3OrchestrationInstructions(input.allowedMcpTools, {
                 widgetRouting: input.homeWidgetsAvailable === true,
               }) +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+              (isMcpToolAllowed(input.allowedMcpTools, "t3_background_wait")
+                ? CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS
+                : "") +
+              (isMcpToolAllowed(input.allowedMcpTools, "send_to_user")
+                ? CLAUDE_SEND_TO_USER_INSTRUCTIONS
+                : "") +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
@@ -15556,6 +15571,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
               (flags) => flags.homeWidgets,
             ),
+            ...(mcpSession?.allowedTools === undefined
+              ? {}
+              : { allowedMcpTools: mcpSession.allowedTools }),
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

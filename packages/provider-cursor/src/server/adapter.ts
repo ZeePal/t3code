@@ -64,6 +64,7 @@ import {
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { isMcpToolAllowed } from "@t3tools/provider-core/server/mcpSession";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -2893,6 +2894,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
+          allowedMcpTools: ReadonlySet<string> | undefined,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
@@ -2919,10 +2921,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             hasT3Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
+            ...(allowedMcpTools === undefined ? {} : { allowedTools: allowedMcpTools }),
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
-            providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
+            ...(isMcpToolAllowed(allowedMcpTools, "t3_background_wait")
+              ? { providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS }
+              : {}),
             providerInstructionsDelivered: delivered.backgroundWait,
           });
           const userText =
@@ -2968,6 +2973,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
             harness: "Cursor",
             model: turnInput.modelSelection.model,
+            ...(allowedMcpTools === undefined ? {} : { allowedTools: allowedMcpTools }),
             runtimePolicy: turnInput.runtimePolicy,
           });
           // Resend only on a new/compacted/rewound conversation or when the instructions change.
@@ -3077,6 +3083,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
+                        mcpSession?.allowedTools,
                         delivered,
                         dropped?.text,
                       );
