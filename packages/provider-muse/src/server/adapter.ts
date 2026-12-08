@@ -358,6 +358,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let nativeSessionId: string | undefined;
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasT3Mcp = false;
+      let allowedMcpTools: ReadonlySet<string> | undefined;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -2038,6 +2039,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 updatedAt: createdAt,
               };
           hasT3Mcp = mcpSession !== undefined;
+          allowedMcpTools = mcpSession?.allowedTools;
           session = {
             ...session,
             model: result.session.modelId ?? args.modelSelection.model,
@@ -2220,6 +2222,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                       harness: "Muse Code",
                       model: session.model ?? undefined,
                       reasoningEffort: effort,
+                      ...(allowedMcpTools === undefined ? {} : { allowedTools: allowedMcpTools }),
                       runtimePolicy: turnInput.runtimePolicy,
                     }),
                   },

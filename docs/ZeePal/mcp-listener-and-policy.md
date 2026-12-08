@@ -53,6 +53,9 @@ Host file reads in `HtmlRender` and MCP tool handlers are also restricted to app
 }
 ```
 
-## Dynamic MCP Instructions
+## Dynamic MCP Instructions & Tool Schemas
 
-When `mcp-policy.json` is active, `McpSessionRegistry` attaches `allowedTools` to each provider's `McpProviderSessionConfig`. Instruction builders (`orchestrationInstructions.ts`, `runtimeInstructions.ts`, and provider adapters) filter out guidance for disallowed tools (e.g. `preview_*`, `device_*`, `request_secret`, `schedule_task`, `t3_environment_link*`, `pull_request_*`, `t3_feedback`, `t3_background_wait`, `send_to_user`) so agents only receive instructions for tools they can actually call.
+When `mcp-policy.json` is active, `McpSessionRegistry` attaches `allowedTools` to each provider's `McpProviderSessionConfig`:
+
+- **Instruction builders** (`orchestrationInstructions.ts`, `runtimeInstructions.ts`, and provider adapters including Antigravity, Claude, Codex, Cursor, Muse, OpenCode, and Pi) filter out guidance for disallowed tools (including ACP deferred-proxy/fallback guidance, `<pull_request_linking>`, browser/device guidance, `t3_feedback`, `t3_background_wait`, and `send_to_user`) so agents only receive instructions for tools they can actually call.
+- **`tool_search` & `tool_call`**: `McpHttpServer` dynamically builds the `tool_search` schema description from `policy.allowedTools` so disallowed categories/tools are never listed as examples, and omits `tool_call` when `tool_search` is disallowed by policy.

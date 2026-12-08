@@ -110,7 +110,7 @@ import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
-import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
+import { buildToolSearchDescription, ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
@@ -1551,8 +1551,16 @@ const withMcpPolicy = Effect.fn("McpHttpServer.withMcpPolicy")(function* <A, E, 
       if (!policy.isToolAllowed(toolName)) {
         return Effect.void;
       }
+      const tool =
+        toolName === McpToolExposure.TOOL_SEARCH
+          ? new McpSchema.Tool({
+              ...options.tool,
+              description: buildToolSearchDescription(policy.allowedTools),
+            })
+          : options.tool;
       return server.addTool({
         ...options,
+        tool,
         handle: Effect.fnUntraced(function* (payload) {
           if (!policy.isToolAllowed(toolName)) {
             return new McpSchema.CallToolResult({
@@ -1797,6 +1805,10 @@ const isMcpInternalError = Schema.is(McpSchema.InternalError);
  * per turn. Registered directly on `McpServer` so image results pass through intact.
  */
 const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* () {
+  const policy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+  if (policy !== undefined && !policy.isToolAllowed(McpToolExposure.TOOL_SEARCH)) {
+    return;
+  }
   const server = yield* McpServer.McpServer;
   const annotations = Context.make(
     McpSchema.EnabledWhen,

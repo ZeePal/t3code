@@ -63,12 +63,30 @@ const t3CodeOrchestrationSections = (nativeSubagents = true): ReadonlyArray<stri
   `### Visuals and preview\n\n${VISUALS_BULLET_HTML}\n${VISUALS_BULLET_PREVIEW}`,
 ];
 
-export function hasAllowedPreviewTools(allowedTools: ReadonlySet<string> | undefined): boolean {
+const hasToolPrefix = (allowedTools: ReadonlySet<string> | undefined, prefix: string): boolean => {
   if (allowedTools === undefined) return true;
   for (const name of allowedTools) {
-    if (name.startsWith("preview_")) return true;
+    if (name.startsWith(prefix)) return true;
   }
   return false;
+};
+
+const PR_OR_CI_TOOLS = [
+  "link_pull_request",
+  "link_pull_requests",
+  "unlink_pull_request",
+  "unlink_pull_requests",
+  "list_thread_pull_requests",
+  "watch_pull_request",
+  "unwatch_pull_request",
+  "write_pull_request_guides",
+  "read_pull_request_guide",
+  "ci_logs",
+  "ci_rerun",
+] as const;
+
+export function hasAllowedPreviewTools(allowedTools: ReadonlySet<string> | undefined): boolean {
+  return hasToolPrefix(allowedTools, "preview_");
 }
 
 export function hasAllowedDeviceTools(allowedTools: ReadonlySet<string> | undefined): boolean {
@@ -82,28 +100,83 @@ export function t3OrchestrationSections(
 ): ReadonlyArray<string> {
   if (allowedTools === undefined) return t3CodeOrchestrationSections(nativeSubagents);
 
+  const allowDelegate = isMcpToolAllowed(allowedTools, "delegate_task");
+  const allowCapabilities = isMcpToolAllowed(allowedTools, "orchestrator_capabilities");
+  const allowTaskStatus = isMcpToolAllowed(allowedTools, "task_status");
+  const allowTaskCancel = isMcpToolAllowed(allowedTools, "task_cancel");
+  const allowThreadSend = isMcpToolAllowed(allowedTools, "t3_thread_send");
+  const allowThreadInterrupt = isMcpToolAllowed(allowedTools, "t3_thread_interrupt");
+
   const delegationBullets: Array<string> = [];
-  if (isMcpToolAllowed(allowedTools, "delegate_task")) {
+  if (allowDelegate) {
     delegationBullets.push(
       nativeSubagents ? DELEGATION_BULLET_SUBAGENTS : DELEGATION_BULLET_SUBAGENTS_NO_NATIVE,
     );
+    delegationBullets.push(
+      allowCapabilities
+        ? DELEGATION_BULLET_CAPABILITIES
+        : "- Settings go in `target.options`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in `task`.",
+    );
   }
-  if (isAnyMcpToolAllowed(allowedTools, ["orchestrator_capabilities", "delegate_task"])) {
-    delegationBullets.push(DELEGATION_BULLET_CAPABILITIES);
+  const reviewParts: Array<string> = [];
+  if (allowDelegate) {
+    reviewParts.push(
+      allowThreadSend
+        ? "Every new delegate review or re-check is a new `delegate_task` (brief, findings, objections), never a `t3_thread_send`. Fix small review findings yourself; start no delegate for them."
+        : "Every new delegate review or re-check is a new `delegate_task` (brief, findings, objections). Fix small review findings yourself; start no delegate for them.",
+    );
   }
-  if (isAnyMcpToolAllowed(allowedTools, ["delegate_task", "task_cancel"])) {
-    delegationBullets.push(DELEGATION_BULLET_REVIEWS);
+  if (allowTaskCancel) {
+    reviewParts.push(
+      "When told to proceed without a delegate, or to run fewer, `task_cancel` the extras. Start no replacement.",
+    );
   }
-  if (isAnyMcpToolAllowed(allowedTools, ["task_status", "task_cancel"])) {
-    delegationBullets.push(DELEGATION_BULLET_WAIT);
+  if (reviewParts.length > 0) {
+    delegationBullets.push(`- ${reviewParts.join(" ")}`);
   }
-  if (isMcpToolAllowed(allowedTools, "delegate_task")) {
+  const waitParts: Array<string> = [];
+  if (allowTaskStatus) {
+    waitParts.push(
+      "Follow a running delegate's `next`. Don't poll it (`task_status`, `sleep`, watchers, Monitor, ScheduleWakeup).",
+    );
+  } else if (allowDelegate) {
+    waitParts.push(
+      "Follow a running delegate's `next`. Don't poll it (`sleep`, watchers, Monitor, ScheduleWakeup).",
+    );
+  }
+  if (allowTaskCancel) {
+    waitParts.push(
+      allowThreadInterrupt
+        ? "Stop a delegate run you replace or no longer need with `task_cancel`, never `t3_thread_interrupt` on a `childThreadId`."
+        : "Stop a delegate run you replace or no longer need with `task_cancel`.",
+    );
+  }
+  if (waitParts.length > 0) {
+    delegationBullets.push(`- ${waitParts.join(" ")}`);
+  }
+  if (allowDelegate) {
     delegationBullets.push(DELEGATION_BULLET_CHILD);
   }
 
   const threadBullets: Array<string> = [];
-  if (isAnyMcpToolAllowed(allowedTools, ["t3_thread_launch", "create_threads"])) {
+  const allowLaunch = isMcpToolAllowed(allowedTools, "t3_thread_launch");
+  const allowCreateThreads = isMcpToolAllowed(allowedTools, "create_threads");
+  if (allowLaunch && allowCreateThreads) {
     threadBullets.push(THREAD_BULLET_LAUNCH);
+  } else if (allowLaunch) {
+    threadBullets.push(
+      THREAD_BULLET_LAUNCH.replace(
+        "`t3_thread_launch` and `create_threads` make",
+        "`t3_thread_launch` makes",
+      ),
+    );
+  } else if (allowCreateThreads) {
+    threadBullets.push(
+      THREAD_BULLET_LAUNCH.replace(
+        "`t3_thread_launch` and `create_threads` make",
+        "`create_threads` makes",
+      ),
+    );
   }
   const canRead = isMcpToolAllowed(allowedTools, "t3_thread_read");
   const canOrganize = isMcpToolAllowed(allowedTools, "t3_thread_organize");
@@ -115,7 +188,11 @@ export function t3OrchestrationSections(
     threadBullets.push(THREAD_BULLET_ORGANIZE_ONLY);
   }
   if (isMcpToolAllowed(allowedTools, "t3_environment_links")) {
-    threadBullets.push(ENV_BULLET_LINKS);
+    threadBullets.push(
+      isMcpToolAllowed(allowedTools, "t3_thread_handoff")
+        ? ENV_BULLET_LINKS
+        : "- Another machine: `t3_environment_links` lists linked ones. Pass its `environmentId` and that machine's `threadId` to T3 tools.",
+    );
   }
   if (isMcpToolAllowed(allowedTools, "t3_environment_link")) {
     threadBullets.push(ENV_BULLET_LINK);
@@ -138,8 +215,18 @@ export function t3OrchestrationSections(
   }
 
   const visualBullets: Array<string> = [];
-  if (isAnyMcpToolAllowed(allowedTools, ["html_preview", "html_render"])) {
+  const allowHtmlPreview = isMcpToolAllowed(allowedTools, "html_preview");
+  const allowHtmlRender = isMcpToolAllowed(allowedTools, "html_render");
+  if (allowHtmlPreview && allowHtmlRender) {
     visualBullets.push(VISUALS_BULLET_HTML);
+  } else if (allowHtmlPreview) {
+    visualBullets.push(
+      "- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_preview`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results.",
+    );
+  } else if (allowHtmlRender) {
+    visualBullets.push(
+      "- Answer data with a trend or comparison with a chart and show any visual the user asks for here: pass an HTML file path or inline HTML to `html_render`. A screenshot on disk or a text description doesn't show it. Never start a server for it. Page tools write only on user request. Never use them to show results. Asked for an image to post, send or use elsewhere: a `.png` file and its path, never `html_render`.",
+    );
   }
   if (hasAllowedPreviewTools(allowedTools)) {
     visualBullets.push(VISUALS_BULLET_PREVIEW);
@@ -199,9 +286,65 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
   "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
+function buildAcpDeferredProxyInstructions(
+  allowedTools: ReadonlySet<string> | undefined,
+): string | undefined {
+  if (allowedTools === undefined) return T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS;
+  if (!isMcpToolAllowed(allowedTools, "tool_search")) return undefined;
+
+  const allowDelegate = isMcpToolAllowed(allowedTools, "delegate_task");
+  const examples: Array<string> = [];
+  if (hasAllowedPreviewTools(allowedTools)) examples.push("`preview_*`");
+  if (hasAllowedDeviceTools(allowedTools)) examples.push("`device_*`");
+  if (isMcpToolAllowed(allowedTools, "html_preview")) examples.push("`html_preview`");
+  if (isMcpToolAllowed(allowedTools, "html_render")) examples.push("`html_render`");
+  if (hasToolPrefix(allowedTools, "t3_thread_")) examples.push("`t3_thread_*`");
+  if (hasToolPrefix(allowedTools, "t3_project_")) examples.push("`t3_project_*`");
+  if (hasToolPrefix(allowedTools, "t3_worktree_")) examples.push("`t3_worktree_*`");
+  if (
+    hasToolPrefix(allowedTools, "pull_request_") ||
+    isAnyMcpToolAllowed(allowedTools, PR_OR_CI_TOOLS)
+  ) {
+    examples.push("pull requests");
+  }
+  if (isMcpToolAllowed(allowedTools, "schedule_task")) examples.push("`schedule_task`");
+  if (isMcpToolAllowed(allowedTools, "request_secret")) examples.push("`request_secret`");
+
+  const prefix =
+    "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly.";
+  const suffix =
+    "call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+  if (allowDelegate && examples.length > 0) {
+    return `${prefix} For any T3 tool not declared directly (including \`delegate_task\` if omitted, or optional tools like ${examples.join(", ")}, etc.), ${suffix}`;
+  }
+  if (allowDelegate) {
+    return `${prefix} For any T3 tool not declared directly (including \`delegate_task\` if omitted), ${suffix}`;
+  }
+  if (examples.length > 0) {
+    return `${prefix} For any T3 tool not declared directly (such as ${examples.join(", ")}), ${suffix}`;
+  }
+  return `${prefix} For any T3 tool not declared directly, ${suffix}`;
+}
+
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
 const T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the T3 tools are absent and \`T3_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" \${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`T3_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`T3_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:T3_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
+
+function buildAcpMcpFallbackInstructions(
+  allowedTools: ReadonlySet<string> | undefined,
+): string | undefined {
+  if (allowedTools === undefined) return T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS;
+  if (allowedTools.size === 0) return undefined;
+  let exampleTool = "orchestrator_capabilities";
+  if (!allowedTools.has(exampleTool)) {
+    const nonSearch = Array.from(allowedTools).find((name) => name !== "tool_search");
+    exampleTool = nonSearch ?? "tool_search";
+  }
+  const delegateSentence = allowedTools.has("delegate_task")
+    ? ` Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`.`
+    : "";
+  return `ACP fallback: if the T3 tools are absent and \`T3_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" \${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call ${exampleTool} '{}'\` (\`T3_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable).${delegateSentence} On Windows, run \`T3_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:T3_ACP_MCP_CALL ${exampleTool} -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
+}
 
 const T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS = `## T3 Code interaction mode: Default
 
@@ -252,6 +395,11 @@ export function t3AcpPromptWithInstructions(input: {
   const includeBrowser = hasAllowedPreviewTools(input.state.allowedTools);
   const includeDevice =
     input.state.hasDeviceTools && hasAllowedDeviceTools(input.state.allowedTools);
+  const deferredProxyText =
+    input.state.toolExposure === "deferred-proxy"
+      ? buildAcpDeferredProxyInstructions(input.state.allowedTools)
+      : undefined;
+  const fallbackText = buildAcpMcpFallbackInstructions(input.state.allowedTools);
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
@@ -261,10 +409,8 @@ export function t3AcpPromptWithInstructions(input: {
           ...(includeBrowser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(includeDevice ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           ...(orchestrationText.length > 0 ? [orchestrationText] : []),
-          ...(input.state.toolExposure === "deferred-proxy"
-            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
-          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
+          ...(deferredProxyText !== undefined ? [deferredProxyText] : []),
+          ...(fallbackText !== undefined ? [fallbackText] : []),
         ]
       : []),
   ];

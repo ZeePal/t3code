@@ -15,11 +15,7 @@ const PULL_REQUEST_LINKING_LINE =
 const ISSUE_LINKING_LINE =
   "If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.";
 
-const PR_LINKING_TOOLS = [
-  "link_pull_request",
-  "link_pull_requests",
-  "watch_pull_request",
-  "unwatch_pull_request",
+const PR_FORGE_TOOLS = [
   "pull_request_read",
   "pull_request_list",
   "pull_request_create",
@@ -27,19 +23,65 @@ const PR_LINKING_TOOLS = [
   "pull_request_respond",
   "pull_request_review",
   "pull_request_merge",
-  "ci_logs",
-  "ci_rerun",
 ] as const;
 
 /** Session-invariant; harnesses with a native system-prompt append can carry it once per session. */
 export const PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>\n${PULL_REQUEST_LINKING_LINE}\n${ISSUE_LINKING_LINE}\n</pull_request_linking>`;
 
-function buildPullRequestLinkingInstructions(
+function joinWithAnd(items: ReadonlyArray<string>): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+function buildPullRequestLinkingLine(allowedTools: ReadonlySet<string>): string | undefined {
+  const parts: Array<string> = [];
+  const canLinkOne = isMcpToolAllowed(allowedTools, "link_pull_request");
+  const canLinkMany = isMcpToolAllowed(allowedTools, "link_pull_requests");
+  if (canLinkOne && canLinkMany) {
+    parts.push(
+      "Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background.",
+    );
+  } else if (canLinkOne) {
+    parts.push(
+      "Link each PR you create, take over, or push to: link_pull_request, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background.",
+    );
+  } else if (canLinkMany) {
+    parts.push(
+      "Link each PR you create, take over, or push to: link_pull_requests, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background.",
+    );
+  }
+  if (isMcpToolAllowed(allowedTools, "watch_pull_request")) {
+    parts.push(
+      "Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
+    );
+  }
+  if (isMcpToolAllowed(allowedTools, "unwatch_pull_request")) {
+    parts.push("Before handback, call unwatch_pull_request on any PR you watch.");
+  }
+  const forgeTools = [
+    ...(isAnyMcpToolAllowed(allowedTools, PR_FORGE_TOOLS) ? ["pull_request_* tools"] : []),
+    ...(isMcpToolAllowed(allowedTools, "ci_logs") ? ["ci_logs"] : []),
+    ...(isMcpToolAllowed(allowedTools, "ci_rerun") ? ["ci_rerun"] : []),
+  ];
+  if (forgeTools.length > 0) {
+    parts.push(
+      `For PRs and their checks, prefer ${joinWithAnd(forgeTools)} over forge CLIs; if the user asks for a CLI, use it.`,
+    );
+  }
+  if (isMcpToolAllowed(allowedTools, "pull_request_create")) {
+    parts.push("pull_request_create links for you.");
+  }
+  return parts.length === 0 ? undefined : parts.join(" ");
+}
+
+export function buildPullRequestLinkingInstructions(
   allowedTools: ReadonlySet<string> | undefined,
 ): string {
   if (allowedTools === undefined) return PULL_REQUEST_LINKING_INSTRUCTIONS;
+  const prLine = buildPullRequestLinkingLine(allowedTools);
   const lines = [
-    ...(isAnyMcpToolAllowed(allowedTools, PR_LINKING_TOOLS) ? [PULL_REQUEST_LINKING_LINE] : []),
+    ...(prLine === undefined ? [] : [prLine]),
     ...(isMcpToolAllowed(allowedTools, "link_issue") ? [ISSUE_LINKING_LINE] : []),
   ];
   return lines.length === 0

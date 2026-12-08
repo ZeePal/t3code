@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  buildPullRequestLinkingInstructions,
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
@@ -100,5 +101,22 @@ describe("buildRuntimeInstructions", () => {
     });
     assert.notInclude(restricted, "<pull_request_linking>");
     assert.notInclude(restricted, "t3_feedback");
+
+    // Partial PR tool allowlist only mentions allowed PR/issue tools.
+    assert.equal(buildPullRequestLinkingInstructions(new Set(["delegate_task"])), "");
+    const readOnlyPr = buildPullRequestLinkingInstructions(new Set(["pull_request_read"]));
+    assert.include(readOnlyPr, "pull_request_* tools");
+    assert.notInclude(readOnlyPr, "link_pull_request");
+    assert.notInclude(readOnlyPr, "watch_pull_request");
+    assert.notInclude(readOnlyPr, "unwatch_pull_request");
+    assert.notInclude(readOnlyPr, "ci_logs");
+    assert.notInclude(readOnlyPr, "ci_rerun");
+    assert.notInclude(readOnlyPr, "pull_request_create");
+    assert.notInclude(readOnlyPr, "link_issue");
+
+    const issueOnly = buildPullRequestLinkingInstructions(new Set(["link_issue"]));
+    assert.include(issueOnly, "link_issue");
+    assert.notInclude(issueOnly, "link_pull_request");
+    assert.notInclude(issueOnly, "pull_request_*");
   });
 });

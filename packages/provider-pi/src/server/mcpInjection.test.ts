@@ -4,6 +4,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts"
 import {
   T3_MCP_BEARER_ENV,
   T3_MCP_URL_ENV,
+  T3_PI_MCP_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -94,6 +95,23 @@ describe("pi T3 MCP injection", () => {
       permissionOnly.env[T3_PI_MCP_EXTENSION_PATH_ENV],
       "/tmp/cache/pi-t3-mcp-extension.ts",
     );
+
+    const restricted = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: { [T3_PI_MCP_INSTRUCTIONS_ENV]: "stale" },
+      mcpSession: {
+        ...mcpSession,
+        allowedTools: new Set(["delegate_task", "t3_thread_read"]),
+      },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    const policyInstructions = restricted.env[T3_PI_MCP_INSTRUCTIONS_ENV] ?? "";
+    assert.include(policyInstructions, "`delegate_task`");
+    assert.include(policyInstructions, "`t3_thread_read`");
+    assert.notInclude(policyInstructions, "<pull_request_linking>");
+    assert.notInclude(policyInstructions, "preview_*");
+    assert.notInclude(policyInstructions, "schedule_task");
+    assert.notInclude(policyInstructions, "request_secret");
   });
 
   it("forces tools and user extensions off for unattended text generation", () => {

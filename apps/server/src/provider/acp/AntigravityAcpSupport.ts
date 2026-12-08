@@ -107,7 +107,9 @@ export function antigravitySessionMeta(
   initializeResult: EffectAcpSchema.InitializeResponse,
   systemPromptAppend?: string,
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
-  return systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+  return systemPromptAppend !== undefined &&
+    systemPromptAppend.length > 0 &&
+    antigravityAppendsSystemPrompt(initializeResult)
     ? { antigravity: { systemPrompt: { append: systemPromptAppend } } }
     : undefined;
 }

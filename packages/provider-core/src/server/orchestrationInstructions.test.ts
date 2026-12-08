@@ -105,5 +105,73 @@ describe("T3 device instructions", () => {
     assert.notInclude(acp, "`schedule_task`");
     assert.notInclude(acp, "`t3_environment_links`");
     assert.notInclude(acp, "`t3_environment_link`");
+    assert.notInclude(acp, "`t3_thread_send`");
+    assert.notInclude(acp, "`t3_thread_interrupt`");
+    assert.notInclude(acp, "`t3_thread_launch`");
+    assert.notInclude(acp, "`create_threads`");
+    assert.notInclude(acp, "`t3_thread_handoff`");
+
+    // Deferred-proxy instructions omit disallowed tool categories and tools.
+    const deferredAllowed = new Set([
+      "delegate_task",
+      "t3_thread_read",
+      "html_preview",
+      "tool_search",
+    ]);
+    const acpDeferred = t3AcpPromptWithInstructions({
+      prompt: "Hi.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: true,
+        toolExposure: "deferred-proxy",
+        allowedTools: deferredAllowed,
+      },
+    });
+    assert.include(acpDeferred, "Deferred T3 tools:");
+    assert.include(acpDeferred, "`delegate_task`");
+    assert.include(acpDeferred, "`t3_thread_*`");
+    assert.include(acpDeferred, "`html_preview`");
+    assert.notInclude(acpDeferred, "`html_render`");
+    assert.notInclude(acpDeferred, "`preview_*`");
+    assert.notInclude(acpDeferred, "`device_*`");
+    assert.notInclude(acpDeferred, "`t3_project_*`");
+    assert.notInclude(acpDeferred, "`t3_worktree_*`");
+    assert.notInclude(acpDeferred, "pull requests");
+    assert.notInclude(acpDeferred, "`schedule_task`");
+    assert.notInclude(acpDeferred, "`request_secret`");
+    assert.notInclude(acpDeferred, "orchestrator_capabilities");
+
+    // Without tool_search, deferred-proxy instructions are omitted.
+    const acpNoSearch = t3AcpPromptWithInstructions({
+      prompt: "Hi.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        toolExposure: "deferred-proxy",
+        allowedTools: new Set(["t3_thread_read"]),
+      },
+    });
+    assert.notInclude(acpNoSearch, "Deferred T3 tools:");
+    assert.notInclude(acpNoSearch, "tool_call");
+    assert.include(acpNoSearch, "acp-mcp-call t3_thread_read");
+    assert.notInclude(acpNoSearch, "delegate_task");
+
+    // Empty allowlist omits ACP fallback entirely.
+    const acpEmpty = t3AcpPromptWithInstructions({
+      prompt: "Hi.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: true,
+        toolExposure: "deferred-proxy",
+        allowedTools: new Set(),
+      },
+    });
+    assert.notInclude(acpEmpty, "ACP fallback:");
+    assert.notInclude(acpEmpty, "Deferred T3 tools:");
+    assert.notInclude(acpEmpty, "orchestrator_capabilities");
+    assert.notInclude(acpEmpty, "delegate_task");
   });
 });
