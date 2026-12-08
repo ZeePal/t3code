@@ -1,0 +1,65 @@
+schema_version: 1
+description: "t3code upstream fetch and rebase helpers"
+
+workspace:
+  required: true
+  allow_prefixes:
+    - "~/git/ZeePal/t3code"
+    - "~/.t3/worktrees/t3code"
+
+environment:
+  set:
+    GIT_TERMINAL_PROMPT: "0"
+    GIT_EDITOR: "true"
+
+tools:
+  git_fetch_upstream:
+    description: "Fetch upstream tags/refs and list latest stable tags"
+    script: git_fetch_upstream.sh
+    timeout_seconds: 300
+
+  git_rebase:
+    description: "Rebase current non-main branch onto a stable upstream tag"
+    script: git_rebase.sh
+    timeout_seconds: 120
+    args:
+      onto:
+        type: string
+        required: true
+        flag: "--onto"
+        pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        max_len: 32
+        description: "Target stable tag (e.g. v0.1.15)"
+      old_base:
+        type: string
+        flag: "--old-base"
+        pattern: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+        max_len: 32
+        description: "Previous base tag for --onto <onto> <old_base>"
+
+  git_rebase_step:
+    description: "Continue, skip, or abort an in-progress rebase"
+    script: git_rebase_step.sh
+    timeout_seconds: 120
+    args:
+      action:
+        type: enum
+        values: [continue, skip, abort]
+        required: true
+        flag: "--action"
+        description: "Rebase action"
+      stage:
+        type: array
+        flag: "--stage"
+        repeat_flag: true
+        max_items: 100
+        description: "Resolved relative paths to stage before continue"
+        items:
+          type: string
+          pattern: "^[a-zA-Z0-9._/@+-]+$"
+          max_len: 256
+      stage_all:
+        type: boolean
+        default: false
+        flag: "--stage-all"
+        description: "Stage all modified/resolved tracked files before continue"
