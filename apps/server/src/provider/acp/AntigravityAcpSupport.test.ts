@@ -104,8 +104,9 @@ describe("Antigravity session _meta", () => {
         ? { agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
         : {}),
     };
-    // Helpers send no append.
+    // Helpers and empty policy appends send no append.
     expect(antigravitySessionMeta(initialize)).toBeUndefined();
+    expect(antigravitySessionMeta(initialize, "")).toBeUndefined();
     expect(antigravitySessionMeta(initialize, "<pull_request_linking/>")).toEqual(
       advertisedAppend
         ? { antigravity: { systemPrompt: { append: "<pull_request_linking/>" } } }

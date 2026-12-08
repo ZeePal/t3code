@@ -115,7 +115,9 @@ export function antigravitySessionMeta(
 ): EffectAcpSchema.NewSessionRequest["_meta"] | undefined {
   const version = parseAntigravityVersion(initializeResult.agentInfo?.version);
   const antigravity = {
-    ...(systemPromptAppend !== undefined && antigravityAppendsSystemPrompt(initializeResult)
+    ...(systemPromptAppend !== undefined &&
+    systemPromptAppend.length > 0 &&
+    antigravityAppendsSystemPrompt(initializeResult)
       ? { systemPrompt: { append: systemPromptAppend } }
       : {}),
     ...(eagerMcpServers.length > 0 &&
