@@ -25,6 +25,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpPolicy from "./McpPolicy.ts";
@@ -116,7 +117,12 @@ const makeProbeServer = (options: {
   );
 };
 
-const mcpPost = (token: string, body: Record<string, unknown>, sessionId?: string) =>
+const mcpPost = (
+  token: string,
+  body: Record<string, unknown>,
+  sessionId?: string,
+  extraHeaders?: Readonly<Record<string, string>>,
+) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
     let request = HttpClientRequest.post("/mcp").pipe(
@@ -126,6 +132,11 @@ const mcpPost = (token: string, body: Record<string, unknown>, sessionId?: strin
     );
     if (sessionId !== undefined) {
       request = HttpClientRequest.setHeader(request, "mcp-session-id", sessionId);
+    }
+    if (extraHeaders !== undefined) {
+      for (const [key, value] of Object.entries(extraHeaders)) {
+        request = HttpClientRequest.setHeader(request, key, value);
+      }
     }
     return yield* client.execute(HttpClientRequest.bodyJsonUnsafe(request, body));
   });
@@ -365,6 +376,23 @@ it.effect("default-deny hides all tools and blocks direct calls before handlers 
       };
       assert.deepEqual(listed.result?.tools ?? [], []);
 
+      // Even deferred-proxy mode exposes no tool_search or tool_call under default-deny.
+      const proxyListResp = yield* mcpPost(
+        "thread-token",
+        {
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/list",
+          params: {},
+        },
+        sessionId,
+        { [MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy" },
+      );
+      const proxyListed = (yield* parseMcpBody(proxyListResp)) as {
+        result?: { tools?: ReadonlyArray<{ name: string }> };
+      };
+      assert.deepEqual(proxyListed.result?.tools ?? [], []);
+
       const callResp = yield* mcpPost(
         "thread-token",
         {
@@ -424,6 +452,39 @@ it.effect(
           ["orchestrator_capabilities"],
         );
 
+        // Deferred-proxy lists tool_search with a policy-filtered description (no disallowed categories).
+        const proxyListResp = yield* mcpPost(
+          "thread-token",
+          {
+            jsonrpc: "2.0",
+            id: 12,
+            method: "tools/list",
+            params: {},
+          },
+          sessionId,
+          { [MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy" },
+        );
+        const proxyListed = (yield* parseMcpBody(proxyListResp)) as {
+          result?: { tools?: ReadonlyArray<{ name: string; description?: string }> };
+        };
+        const toolSearchEntry = (proxyListed.result?.tools ?? []).find(
+          (t) => t.name === "tool_search",
+        );
+        assert.isDefined(toolSearchEntry);
+        const searchDesc = toolSearchEntry?.description ?? "";
+        assert.include(searchDesc, "threads (t3_thread_*)");
+        assert.include(searchDesc, "html_preview");
+        assert.notInclude(searchDesc, "html_render");
+        assert.notInclude(searchDesc, "preview_*");
+        assert.notInclude(searchDesc, "device_*");
+        assert.notInclude(searchDesc, "schedule_task");
+        assert.notInclude(searchDesc, "pull requests");
+        assert.notInclude(searchDesc, "request_secret");
+        assert.notInclude(searchDesc, "environment links");
+        assert.notInclude(searchDesc, "t3_project_*");
+        assert.notInclude(searchDesc, "worktrees");
+        assert.notInclude(searchDesc, "attachments");
+
         // tool_search finds only allowed tools, never t3_project_delete
         const searchResp = yield* mcpPost(
           "thread-token",
@@ -474,7 +535,15 @@ it.effect(
       }).pipe(
         Effect.provide(
           makeProbeServer({
-            policy: { version: 1, allowTools: ["orchestrator_capabilities", "tool_search"] },
+            policy: {
+              version: 1,
+              allowTools: [
+                "orchestrator_capabilities",
+                "t3_thread_read",
+                "html_preview",
+                "tool_search",
+              ],
+            },
             onA: () => {
               calledA += 1;
             },

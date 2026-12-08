@@ -20,6 +20,14 @@ git rebase --onto v0.1.15 v0.1.14 custom/stable
 git push --force-with-lease origin custom/stable
 ```
 
+### Sandboxed self-update via `pinhole-mcp`
+
+Host-side git helpers live in [`.pinhole/`](../../.pinhole/manifest.yaml) (`git_fetch_upstream`, `git_rebase`, `git_rebase_step`) so sandboxed agents with read-only `.git` can fetch upstream tags, rebase `custom/stable` onto a stable release tag, and step through conflict resolution (`continue`/`skip`/`abort`). Promote changes from the host:
+
+```sh
+pinhole-mcp promote
+```
+
 ## Build & Install
 
 Local workstation provisioning (`~/git/ZeePal/workstation-kubuntu`) shallow-clones `custom/stable` and builds/installs locally:
