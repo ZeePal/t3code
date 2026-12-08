@@ -638,7 +638,12 @@ it.effect("McpSessionRegistry prefers mcpAdvertiseUrl, then McpListenerEndpoint"
             url: "http://169.254.100.1:4100/mcp",
           }),
         ),
-        Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        Layer.provide(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(ServerSettings.layerTest()),
+          ),
+        ),
         Layer.provide(configLayer),
         Layer.provide(NodeHttpServer.layerTest),
         Layer.provide(NodeCrypto.layer),
