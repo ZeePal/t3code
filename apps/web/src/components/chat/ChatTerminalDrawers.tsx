@@ -31,6 +31,7 @@ interface ChatTerminalDrawersProps {
   readonly splitVerticalShortcutLabel: string | undefined;
   readonly newShortcutLabel: string | undefined;
   readonly closeShortcutLabel: string | undefined;
+  readonly zoomShortcutLabel: string | undefined;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly onAddTerminalContext: (selection: TerminalContextSelection) => void;
 }
@@ -110,6 +111,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
       splitVerticalShortcutLabel={props.splitVerticalShortcutLabel}
       newShortcutLabel={props.newShortcutLabel}
       closeShortcutLabel={props.closeShortcutLabel}
+      zoomShortcutLabel={props.zoomShortcutLabel}
       keybindings={props.keybindings}
       onAddTerminalContext={props.onAddTerminalContext}
     />

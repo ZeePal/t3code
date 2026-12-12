@@ -12831,6 +12831,22 @@
     ")"
   ],
   "c058cbab7f260701": "ターミナルを閉じる",
+  "cc8bd3559f7aac42": [
+    "Restore Terminal Size (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "5eba7460d3ed11f8": "Restore Terminal Size",
+  "af4a3980b51371e6": [
+    "Zoom Terminal (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "6993fef5c96e4488": "Zoom Terminal",
   "9b1326a11cfe3308": "このスレッドにはまだターミナルセッションがありません。",
   "f49a87f1d9610d58": "ワークツリースレッドの開始時と、そのフォルダーの復元時に実行されます",
   "98afc858aabb8604": "スレッドのワークツリーが削除されるときに実行されます",
@@ -26486,6 +26502,7 @@
   "1f7a97cb2d7aeefd": "ナビゲーション: 戻る",
   "c772c85d5f2f8eea": "ナビゲーション: 進む",
   "4cedf35251137750": "ターミナル: 切り替え",
+  "e739d46302ae2e53": "Terminal: Toggle Zoom",
   "7d84cd9ce9fd253c": "Terminal: Focus",
   "531243900e6d013a": "ターミナル: 分割",
   "bd7dc52acd6d47d5": "ターミナル: 縦に分割",
@@ -29394,6 +29411,7 @@
   "266a7726c03920f2": "アーカイブの確認",
   "ce96b983f10b7034": "ターミナルを閉じる際の確認",
   "f496cdf4f30a5553": "Copy on selection",
+  "a373a5f67f48d036": "Scroll to bottom on input",
   "e339939e626a458a": "削除の確認",
   "37332cedde655a07": "終了ショートカット",
   "80689a0dc7d82e6c": "スレッドタイトルの指示",
@@ -29424,6 +29442,7 @@
   "d270fb0473096c24": "終了ショートカットの動作をデフォルトにリセット",
   "3d5b9f9cfd475dd8": "終了ショートカットの動作",
   "9d9cb91813b1e29d": "Reset terminal copy on selection to default",
+  "a62f37ec1e62d7bb": "Reset terminal scroll on input to default",
   "5800d26cbadde60a": "表示",
   "39b83a62239554fc": "使用量上限バーの方向をデフォルトにリセット",
   "62510e88066336b3": "言語をデフォルトにリセット",
@@ -29589,6 +29608,7 @@
   "ca169211b232a6c4": "ターミナルを閉じて実行中のプロセスを停止する前に確認します。",
   "3fc130f1e8170073": "長押しモードでも、すばやく 2 回押すと終了します。",
   "1055aea848e628e9": "Automatically copy selected text in the terminal to the clipboard.",
+  "929c69c27e0e03c6": "Automatically scroll to the bottom of the terminal when typing or pasting.",
   "3c6389b97a0c96f7": "使用制限バーを残量に応じて減らす代わりに、使用量に応じて0%から100%まで増やします。",
   "72c7fda6ae301e6d": "「システムのデフォルト」を選ぶと、ブラウザーまたは OS の言語に従います。",
   "b9ebecdb8db71466": "「システムのデフォルト」を選ぶと、ブラウザーまたは OS の時刻形式に従います。",
@@ -32391,6 +32411,7 @@
   "0c4d2d7a98d21e38": "確認 スレッド 2 回目のクリック インライン 操作 archive",
   "897996e9c77ad677": "確認 スレッド チャット履歴 delete",
   "861c907c9a93de0c": "terminal clipboard highlight drag auto copy select",
+  "e4665d967599efd5": "terminal scrollback bottom typing keystroke auto scroll",
   "d5a157cc8a5c372f": "確認 デスクトップアプリ 終了 即時 長押し ダブルクリック 2 回押し quit",
   "2446344cc0192553": "生成 スレッドタイトル ソース管理 コンテンツ デフォルト プロバイダー titles",
   "d2f2aa0fd4e21fc9": "tab complete Tab 補完 オートコンプリート 次のプロンプト 次のメッセージを予測 Claude Codex ゴーストテキスト",

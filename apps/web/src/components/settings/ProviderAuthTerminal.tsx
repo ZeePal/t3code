@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { GhosttyTerminalSurface } from "../../terminal/ghostty/surface";
 import { ensureLocalApi } from "../../localApi";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useClientSettings } from "../../hooks/useSettings";
+import { usePrimarySettings } from "../../hooks/useSettings";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
 
 export default function ProviderAuthTerminal({
@@ -18,18 +18,22 @@ export default function ProviderAuthTerminal({
 }) {
   const gt = useGT();
   const [surface, setSurface] = useState<GhosttyTerminalSurface | null>(null);
-  const copyOnSelection = useClientSettings((settings) => settings.terminalCopyOnSelection);
+  const copyOnSelection = usePrimarySettings((settings) => settings.terminalCopyOnSelection);
+  const scrollOnInput = usePrimarySettings((settings) => settings.terminalScrollOnInput);
   const copyOnSelectionRef = useRef(copyOnSelection);
+  const scrollOnInputRef = useRef(scrollOnInput);
   const written = useRef(0);
   const [error, setError] = useState<string | null>(null);
   // The surface captures its callbacks once at creation.
   const respond = useStableCallback(onResponse);
   const offset = outputOffset ?? output.length;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies copy-on-selection setting changes to the live Ghostty terminal surface
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies terminal behavior setting changes to the live Ghostty terminal surface
   useEffect(() => {
     copyOnSelectionRef.current = copyOnSelection;
+    scrollOnInputRef.current = scrollOnInput;
     surface?.setCopyOnSelection(copyOnSelection);
-  }, [surface, copyOnSelection]);
+    surface?.setScrollOnInput(scrollOnInput);
+  }, [surface, copyOnSelection, scrollOnInput]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes new auth output into the imperative Ghostty terminal surface
   useEffect(() => {
     if (!surface) return;
@@ -45,6 +49,7 @@ export default function ProviderAuthTerminal({
       theme: terminalThemeFromApp(element),
       font: { size: 13 },
       copyOnSelection: copyOnSelectionRef.current,
+      scrollOnInput: scrollOnInputRef.current,
       onData: (data) => respond({ type: "terminal", data }),
       onBinary: (data) => respond({ type: "terminal", data, binary: true }),
       onReply: (data) => respond({ type: "terminal", data }),
@@ -65,6 +70,7 @@ export default function ProviderAuthTerminal({
         }
         created = terminal;
         terminal.setCopyOnSelection(copyOnSelectionRef.current);
+        terminal.setScrollOnInput(scrollOnInputRef.current);
         written.current = 0;
         setSurface(terminal);
       })

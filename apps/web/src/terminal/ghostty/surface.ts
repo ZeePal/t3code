@@ -562,6 +562,7 @@ export interface GhosttyTerminalSurfaceOptions {
   readonly theme: GhosttyTheme;
   readonly font?: GhosttyTerminalFont;
   readonly copyOnSelection?: boolean;
+  readonly scrollOnInput?: boolean;
   /** Read after font and WASM loading. */
   readonly visible?: boolean;
   readonly onData: (data: string) => void;
@@ -605,6 +606,7 @@ export class GhosttyTerminalSurface {
   private readonly core: GhosttyTerminalCore;
   private readonly options: GhosttyTerminalSurfaceOptions;
   private copyOnSelection: boolean;
+  private scrollOnInput: boolean;
   private visible: boolean;
   private hasSize = false;
   private metrics: GhosttyCellMetrics;
@@ -726,6 +728,7 @@ export class GhosttyTerminalSurface {
     this.metrics = metrics;
     this.options = options;
     this.copyOnSelection = options.copyOnSelection ?? false;
+    this.scrollOnInput = options.scrollOnInput ?? false;
     this.visible = options.visible ?? true;
     this.theme = options.theme;
     this.fontFamily = fontFamily;
@@ -1055,6 +1058,17 @@ export class GhosttyTerminalSurface {
     this.copyOnSelection = enabled;
   }
 
+  setScrollOnInput(enabled: boolean): void {
+    this.scrollOnInput = enabled;
+  }
+
+  private emitUserInput(data: string): void {
+    if (this.scrollOnInput && !this.isAtBottom()) {
+      this.scrollToBottom();
+    }
+    this.options.onData(data);
+  }
+
   focus(): void {
     if (this.disposed || !this.visible) return;
     this.input.focus({ preventScroll: true });
@@ -1071,7 +1085,7 @@ export class GhosttyTerminalSurface {
     this.pasteShortcutToken += 1;
     if (text.length === 0) return;
     const encoded = this.core.encodePaste(text);
-    if (encoded.length > 0) this.options.onData(encoded);
+    if (encoded.length > 0) this.emitUserInput(encoded);
   }
 
   // The terminal selection is the only browser-readable PRIMARY-like buffer.
@@ -1353,7 +1367,7 @@ export class GhosttyTerminalSurface {
             this.pasteShortcutToken += 1;
             if (text.length === 0) return;
             if (this.pasteShortcutGesture === gesture) gesture.readText = text;
-            this.options.onData(this.core.encodePaste(text));
+            this.emitUserInput(this.core.encodePaste(text));
           },
           () => {},
         );
@@ -1366,7 +1380,7 @@ export class GhosttyTerminalSurface {
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
-    this.options.onData(data);
+    this.emitUserInput(data);
   };
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
@@ -1498,7 +1512,7 @@ export class GhosttyTerminalSurface {
     // The native paste won the race with actual text; a pending clipboard read
     // must not double. An empty native paste leaves the read as the only path.
     this.pasteShortcutToken += 1;
-    this.options.onData(this.core.encodePaste(data));
+    this.emitUserInput(this.core.encodePaste(data));
   };
 
   private readonly onCompositionStart = () => {
@@ -1510,7 +1524,7 @@ export class GhosttyTerminalSurface {
   private readonly onCompositionEnd = (event: CompositionEvent) => {
     this.composing = false;
     const data = this.input.value || event.data;
-    if (data.length > 0) this.options.onData(data);
+    if (data.length > 0) this.emitUserInput(data);
     this.input.value = "";
     this.compositionInputToSuppress = data;
     this.compositionSuppressionTimer = window.setTimeout(() => {
@@ -1529,7 +1543,7 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.clearCompositionInputSuppression();
-    if (data.length > 0) this.options.onData(data);
+    if (data.length > 0) this.emitUserInput(data);
     this.input.value = "";
   };
 

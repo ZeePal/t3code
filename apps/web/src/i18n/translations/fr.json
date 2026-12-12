@@ -14922,6 +14922,22 @@
     ")"
   ],
   "c058cbab7f260701": "Fermer le terminal",
+  "cc8bd3559f7aac42": [
+    "Restore Terminal Size (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "5eba7460d3ed11f8": "Restore Terminal Size",
+  "af4a3980b51371e6": [
+    "Zoom Terminal (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "6993fef5c96e4488": "Zoom Terminal",
   "9b1326a11cfe3308": "Pas encore de session de terminal pour ce fil.",
   "f49a87f1d9610d58": "S’exécute au démarrage d’un fil dans un worktree et à la restauration de son dossier",
   "98afc858aabb8604": "S’exécute à la suppression du worktree d’un fil",
@@ -29529,6 +29545,7 @@
   "1f7a97cb2d7aeefd": "Navigation : précédent",
   "c772c85d5f2f8eea": "Navigation : suivant",
   "4cedf35251137750": "Terminal : afficher/masquer",
+  "e739d46302ae2e53": "Terminal: Toggle Zoom",
   "7d84cd9ce9fd253c": "Terminal: Focus",
   "531243900e6d013a": "Terminal : scinder",
   "bd7dc52acd6d47d5": "Terminal : scinder verticalement",
@@ -32589,6 +32606,7 @@
   "266a7726c03920f2": "Confirmation de l’archivage",
   "ce96b983f10b7034": "Confirmation de fermeture des terminaux",
   "f496cdf4f30a5553": "Copy on selection",
+  "a373a5f67f48d036": "Scroll to bottom on input",
   "e339939e626a458a": "Confirmation de la suppression",
   "37332cedde655a07": "Raccourci Quitter",
   "80689a0dc7d82e6c": "Instructions pour le titre des fils",
@@ -32619,6 +32637,7 @@
   "d270fb0473096c24": "Réinitialiser le comportement du raccourci pour quitter à la valeur par défaut",
   "3d5b9f9cfd475dd8": "Comportement du raccourci Quitter",
   "9d9cb91813b1e29d": "Reset terminal copy on selection to default",
+  "a62f37ec1e62d7bb": "Reset terminal scroll on input to default",
   "5800d26cbadde60a": "Affichage",
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "62510e88066336b3": "Réinitialiser la langue à la valeur par défaut",
@@ -32782,6 +32801,7 @@
   "ca169211b232a6c4": "Demander avant de fermer des terminaux et d’arrêter leurs processus en cours.",
   "3fc130f1e8170073": "En mode Appui long, un double appui rapide quitte aussi l’app.",
   "1055aea848e628e9": "Automatically copy selected text in the terminal to the clipboard.",
+  "929c69c27e0e03c6": "Automatically scroll to the bottom of the terminal when typing or pasting.",
   "3c6389b97a0c96f7": "Remplir les barres de limites de 0 % à 100 % utilisés au lieu de vider le quota restant.",
   "72c7fda6ae301e6d": "L’option Système suit la langue de votre navigateur ou de votre OS.",
   "b9ebecdb8db71466": "L’option Système suit le format de l’heure de votre navigateur ou de votre OS.",
@@ -35680,6 +35700,7 @@
   "0c4d2d7a98d21e38": "demander avant fil second clic action en ligne",
   "897996e9c77ad677": "demander avant fil historique de discussion",
   "861c907c9a93de0c": "terminal clipboard highlight drag auto copy select",
+  "e4665d967599efd5": "terminal scrollback bottom typing keystroke auto scroll",
   "d5a157cc8a5c372f": "confirmation app de bureau quitter direct maintenir double clic appuyer deux fois",
   "2446344cc0192553": "titres de fils générés gestion de versions contenu fournisseur par défaut",
   "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",

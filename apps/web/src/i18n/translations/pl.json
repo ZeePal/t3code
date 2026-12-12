@@ -19425,6 +19425,22 @@
     ")"
   ],
   "c058cbab7f260701": "Zamknij terminal",
+  "cc8bd3559f7aac42": [
+    "Restore Terminal Size (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "5eba7460d3ed11f8": "Restore Terminal Size",
+  "af4a3980b51371e6": [
+    "Zoom Terminal (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "6993fef5c96e4488": "Zoom Terminal",
   "9b1326a11cfe3308": "Nie ma jeszcze sesji terminala dla tego wątku.",
   "f49a87f1d9610d58": "Uruchamia się podczas uruchamiania wątku worktree i przy przywracaniu jego folderu",
   "98afc858aabb8604": "Uruchamia się podczas usuwania worktree wątku",
@@ -35920,6 +35936,7 @@
   "1f7a97cb2d7aeefd": "Nawigacja: Wstecz",
   "c772c85d5f2f8eea": "Nawigacja: Naprzód",
   "4cedf35251137750": "Terminal: Przełącz",
+  "e739d46302ae2e53": "Terminal: Toggle Zoom",
   "7d84cd9ce9fd253c": "Terminal: Focus",
   "531243900e6d013a": "Terminal: Podziel",
   "bd7dc52acd6d47d5": "Terminal: Podziel pionowo",
@@ -39202,6 +39219,7 @@
   "266a7726c03920f2": "Potwierdzenie archiwizacji",
   "ce96b983f10b7034": "Potwierdzenie zamknięcia terminala",
   "f496cdf4f30a5553": "Copy on selection",
+  "a373a5f67f48d036": "Scroll to bottom on input",
   "e339939e626a458a": "Potwierdzenie usunięcia",
   "37332cedde655a07": "Skrót wyjścia",
   "80689a0dc7d82e6c": "Instrukcje tytułów wątków",
@@ -39232,6 +39250,7 @@
   "d270fb0473096c24": "Zresetuj zachowanie skrótu wyjścia do domyślnego",
   "3d5b9f9cfd475dd8": "Zachowanie skrótu wyjścia",
   "9d9cb91813b1e29d": "Reset terminal copy on selection to default",
+  "a62f37ec1e62d7bb": "Reset terminal scroll on input to default",
   "5800d26cbadde60a": "Wyświetlanie",
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "62510e88066336b3": "Zresetuj język do domyślnego",
@@ -39395,6 +39414,7 @@
   "ca169211b232a6c4": "Pytaj przed zamknięciem terminali i zatrzymaniem ich działających procesów.",
   "3fc130f1e8170073": "Tryb przytrzymania także wyłącza przy dwóch szybkich naciśnięciach.",
   "1055aea848e628e9": "Automatically copy selected text in the terminal to the clipboard.",
+  "929c69c27e0e03c6": "Automatically scroll to the bottom of the terminal when typing or pasting.",
   "3c6389b97a0c96f7": "Wypełniaj paski limitów od 0% do 100% wykorzystania zamiast zmniejszać pozostały limit.",
   "72c7fda6ae301e6d": "Domyślne ustawienie systemowe podąża za językiem przeglądarki lub systemu.",
   "b9ebecdb8db71466": "Domyślne ustawienie systemowe podąża za preferencją zegara przeglądarki lub systemu.",
@@ -42478,6 +42498,7 @@
   "0c4d2d7a98d21e38": "pytaj przed wątkiem drugie kliknięcie akcja w wierszu",
   "897996e9c77ad677": "pytaj przed wątkiem historia czatu",
   "861c907c9a93de0c": "terminal clipboard highlight drag auto copy select",
+  "e4665d967599efd5": "terminal scrollback bottom typing keystroke auto scroll",
   "d5a157cc8a5c372f": "potwierdzenie aplikacja desktopowa wyjście bezpośrednie przytrzymaj podwójne kliknięcie naciśnij dwukrotnie",
   "2446344cc0192553": "generowane tytuły wątków kontrola wersji treść domyślny dostawca",
   "d2f2aa0fd4e21fc9": "tab complete autouzupełnianie uzupełnianie przewiduj następny prompt wiadomość claude codex tekst widmo",

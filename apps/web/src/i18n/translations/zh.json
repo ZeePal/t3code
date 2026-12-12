@@ -12950,6 +12950,22 @@
     "）"
   ],
   "c058cbab7f260701": "关闭终端",
+  "cc8bd3559f7aac42": [
+    "Restore Terminal Size (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "5eba7460d3ed11f8": "Restore Terminal Size",
+  "af4a3980b51371e6": [
+    "Zoom Terminal (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "6993fef5c96e4488": "Zoom Terminal",
   "9b1326a11cfe3308": "此会话还没有终端。",
   "f49a87f1d9610d58": "在工作树线程启动时以及其文件夹被恢复时运行",
   "98afc858aabb8604": "在线程的工作树被移除时运行",
@@ -26716,6 +26732,7 @@
   "1f7a97cb2d7aeefd": "导航：后退",
   "c772c85d5f2f8eea": "导航：前进",
   "4cedf35251137750": "终端：切换显示",
+  "e739d46302ae2e53": "Terminal: Toggle Zoom",
   "7d84cd9ce9fd253c": "Terminal: Focus",
   "531243900e6d013a": "终端：分屏",
   "bd7dc52acd6d47d5": "终端：垂直分屏",
@@ -29667,6 +29684,7 @@
   "266a7726c03920f2": "归档确认",
   "ce96b983f10b7034": "终端关闭确认",
   "f496cdf4f30a5553": "Copy on selection",
+  "a373a5f67f48d036": "Scroll to bottom on input",
   "e339939e626a458a": "删除确认",
   "37332cedde655a07": "退出快捷键",
   "80689a0dc7d82e6c": "会话标题生成说明",
@@ -29697,6 +29715,7 @@
   "d270fb0473096c24": "重置退出快捷键行为为默认值",
   "3d5b9f9cfd475dd8": "退出快捷键行为",
   "9d9cb91813b1e29d": "Reset terminal copy on selection to default",
+  "a62f37ec1e62d7bb": "Reset terminal scroll on input to default",
   "5800d26cbadde60a": "显示",
   "39b83a62239554fc": "将用量限制进度条方向重置为默认值",
   "62510e88066336b3": "重置语言为默认值",
@@ -29861,6 +29880,7 @@
   "ca169211b232a6c4": "在关闭终端并停止其中运行的进程之前进行询问。",
   "3fc130f1e8170073": "长按模式也支持快速按两次退出。",
   "1055aea848e628e9": "Automatically copy selected text in the terminal to the clipboard.",
+  "929c69c27e0e03c6": "Automatically scroll to the bottom of the terminal when typing or pasting.",
   "3c6389b97a0c96f7": "让用量限制条从已用 0% 增长到 100%，而不是随剩余额度减少。",
   "72c7fda6ae301e6d": "系统默认跟随浏览器或操作系统的语言。",
   "b9ebecdb8db71466": "系统默认使用浏览器或操作系统的时钟偏好。",
@@ -32707,6 +32727,7 @@
   "0c4d2d7a98d21e38": "询问 之前 会话 再次点击 行内 操作",
   "897996e9c77ad677": "询问 之前 会话 聊天记录",
   "861c907c9a93de0c": "terminal clipboard highlight drag auto copy select",
+  "e4665d967599efd5": "terminal scrollback bottom typing keystroke auto scroll",
   "d5a157cc8a5c372f": "确认 桌面应用 退出 直接 长按 双击 按两次",
   "2446344cc0192553": "生成 会话标题 版本控制 内容 默认 提供方",
   "d2f2aa0fd4e21fc9": "tab complete Tab 补全 自动补全 预测下一条提示词 下一条消息 Claude Codex 幽灵文本",

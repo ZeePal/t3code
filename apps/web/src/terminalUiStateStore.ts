@@ -13,6 +13,7 @@ import {
 interface ThreadTerminalUiState {
   terminalOpen: boolean;
   terminalHeight: number;
+  terminalZoomed: boolean;
   terminalIds: string[];
   activeTerminalId: string;
   terminalGroups: ThreadTerminalGroup[];
@@ -165,6 +166,7 @@ function threadTerminalUiStateEqual(
   return (
     left.terminalOpen === right.terminalOpen &&
     left.terminalHeight === right.terminalHeight &&
+    left.terminalZoomed === right.terminalZoomed &&
     left.activeTerminalId === right.activeTerminalId &&
     left.activeTerminalGroupId === right.activeTerminalGroupId &&
     arraysEqual(left.terminalIds, right.terminalIds) &&
@@ -175,6 +177,7 @@ function threadTerminalUiStateEqual(
 const DEFAULT_THREAD_TERMINAL_UI_STATE: ThreadTerminalUiState = Object.freeze({
   terminalOpen: false,
   terminalHeight: DEFAULT_THREAD_TERMINAL_HEIGHT,
+  terminalZoomed: false,
   terminalIds: [],
   activeTerminalId: "",
   terminalGroups: [],
@@ -213,6 +216,7 @@ function normalizeThreadTerminalUiState(state: ThreadTerminalUiState): ThreadTer
       Number.isFinite(state.terminalHeight) && state.terminalHeight > 0
         ? state.terminalHeight
         : DEFAULT_THREAD_TERMINAL_HEIGHT,
+    terminalZoomed: Boolean(state.terminalZoomed),
     terminalIds: nextTerminalIds,
     activeTerminalId,
     terminalGroups,
@@ -353,10 +357,19 @@ function setThreadTerminalHeight(
   height: number,
 ): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
-  if (!Number.isFinite(height) || height <= 0 || normalized.terminalHeight === height) {
+  if (
+    !Number.isFinite(height) ||
+    height <= 0 ||
+    (normalized.terminalHeight === height && !normalized.terminalZoomed)
+  ) {
     return normalized;
   }
-  return { ...normalized, terminalHeight: height };
+  return { ...normalized, terminalHeight: height, terminalZoomed: false };
+}
+
+function toggleThreadTerminalZoom(state: ThreadTerminalUiState): ThreadTerminalUiState {
+  const normalized = normalizeThreadTerminalUiState(state);
+  return { ...normalized, terminalZoomed: !normalized.terminalZoomed };
 }
 
 function splitThreadTerminal(
@@ -442,6 +455,7 @@ function closeThreadTerminal(
   return normalizeThreadTerminalUiState({
     terminalOpen: normalized.terminalOpen,
     terminalHeight: normalized.terminalHeight,
+    terminalZoomed: normalized.terminalZoomed,
     terminalIds: remainingTerminalIds,
     activeTerminalId: nextActiveTerminalId,
     terminalGroups,
@@ -590,6 +604,7 @@ interface TerminalUiStateStoreState {
   suppressedTerminalIdsByThreadKey: Record<string, string[]>;
   setTerminalOpen: (threadRef: ScopedThreadRef, open: boolean) => void;
   setTerminalHeight: (threadRef: ScopedThreadRef, height: number) => void;
+  toggleTerminalZoom: (threadRef: ScopedThreadRef) => void;
   splitTerminal: (threadRef: ScopedThreadRef, terminalId: string) => void;
   splitTerminalVertical: (threadRef: ScopedThreadRef, terminalId: string) => void;
   newTerminal: (threadRef: ScopedThreadRef, terminalId: string) => void;
@@ -707,6 +722,8 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
         },
         setTerminalHeight: (threadRef, height) =>
           updateTerminal(threadRef, (state) => setThreadTerminalHeight(state, height)),
+        toggleTerminalZoom: (threadRef) =>
+          updateTerminal(threadRef, (state) => toggleThreadTerminalZoom(state)),
         splitTerminal: (threadRef, terminalId) =>
           updateTerminal(threadRef, (state) => splitThreadTerminal(state, terminalId), {
             terminalId,

@@ -12893,6 +12893,22 @@
     ")"
   ],
   "c058cbab7f260701": "터미널 닫기",
+  "cc8bd3559f7aac42": [
+    "Restore Terminal Size (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "5eba7460d3ed11f8": "Restore Terminal Size",
+  "af4a3980b51371e6": [
+    "Zoom Terminal (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "6993fef5c96e4488": "Zoom Terminal",
   "9b1326a11cfe3308": "이 스레드에는 아직 터미널 세션이 없습니다.",
   "f49a87f1d9610d58": "워크트리 스레드가 시작될 때와 해당 폴더가 복원될 때 실행됩니다",
   "98afc858aabb8604": "스레드의 워크트리가 제거될 때 실행됩니다",
@@ -26540,6 +26556,7 @@
   "1f7a97cb2d7aeefd": "탐색: 뒤로",
   "c772c85d5f2f8eea": "탐색: 앞으로",
   "4cedf35251137750": "터미널: 전환",
+  "e739d46302ae2e53": "Terminal: Toggle Zoom",
   "7d84cd9ce9fd253c": "Terminal: Focus",
   "531243900e6d013a": "터미널: 분할",
   "bd7dc52acd6d47d5": "터미널: 세로 분할",
@@ -29466,6 +29483,7 @@
   "266a7726c03920f2": "보관 확인",
   "ce96b983f10b7034": "터미널 닫기 확인",
   "f496cdf4f30a5553": "Copy on selection",
+  "a373a5f67f48d036": "Scroll to bottom on input",
   "e339939e626a458a": "삭제 확인",
   "37332cedde655a07": "종료 단축키",
   "80689a0dc7d82e6c": "스레드 제목 지침",
@@ -29496,6 +29514,7 @@
   "d270fb0473096c24": "종료 단축키 동작 기본값으로 재설정",
   "3d5b9f9cfd475dd8": "종료 단축키 동작",
   "9d9cb91813b1e29d": "Reset terminal copy on selection to default",
+  "a62f37ec1e62d7bb": "Reset terminal scroll on input to default",
   "5800d26cbadde60a": "표시",
   "39b83a62239554fc": "사용량 한도 막대 방향을 기본값으로 재설정",
   "62510e88066336b3": "언어 기본값으로 재설정",
@@ -29661,6 +29680,7 @@
   "ca169211b232a6c4": "터미널을 닫고 실행 중인 프로세스를 중지하기 전에 확인합니다.",
   "3fc130f1e8170073": "길게 누르기 모드에서도 빠르게 두 번 누르면 종료됩니다.",
   "1055aea848e628e9": "Automatically copy selected text in the terminal to the clipboard.",
+  "929c69c27e0e03c6": "Automatically scroll to the bottom of the terminal when typing or pasting.",
   "3c6389b97a0c96f7": "남은 할당량을 줄이는 대신 사용량에 따라 제한 막대를 0%에서 100%까지 채웁니다.",
   "72c7fda6ae301e6d": "시스템 기본값은 브라우저 또는 OS 언어를 따릅니다.",
   "b9ebecdb8db71466": "시스템 기본값은 브라우저 또는 OS의 시간 형식 설정을 따릅니다.",
@@ -32462,6 +32482,7 @@
   "0c4d2d7a98d21e38": "스레드 확인 요청 두 번 클릭 인라인 작업",
   "897996e9c77ad677": "스레드 확인 요청 채팅 기록",
   "861c907c9a93de0c": "terminal clipboard highlight drag auto copy select",
+  "e4665d967599efd5": "terminal scrollback bottom typing keystroke auto scroll",
   "d5a157cc8a5c372f": "확인 데스크톱 앱 종료 바로 길게 누르기 두 번 클릭 두 번 누르기",
   "2446344cc0192553": "생성된 스레드 제목 소스 제어 콘텐츠 기본 제공자",
   "d2f2aa0fd4e21fc9": "tab complete Tab 완성 자동 완성 다음 프롬프트 다음 메시지 예측 Claude Codex 고스트 텍스트",
