@@ -814,10 +814,12 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   // Trim before choosing: `--home-dir ""` is not a selection, and treating it
   // as one would skip the worktree default and land on the shared home —
   // exactly the outcome this precedence exists to prevent.
+  const path = yield* Path.Path;
   const resolvedT3Home =
     (input.t3Home?.trim() || undefined) ??
     worktreeHome ??
-    (hostEnvironment.T3CODE_HOME?.trim() || undefined);
+    (hostEnvironment.T3CODE_HOME?.trim() || undefined) ??
+    (input.mode === "dev:desktop" ? path.join(yield* DEFAULT_T3_HOME, "dev") : undefined);
   const env = yield* createDevRunnerEnv({
     mode: input.mode,
     baseEnv: hostEnvironment,
@@ -851,7 +853,6 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
 
   // Same state directory as the server's deriveServerPaths, so `dev:web` (no server) skips it.
   if (input.mode !== "dev:web") {
-    const path = yield* Path.Path;
     yield* acquireDevRunnerLock(
       env.T3CODE_HOME ? path.join(env.T3CODE_HOME, "userdata") : path.join(baseDir, "dev"),
       `pid ${String(process.pid)}, ${input.mode}, server port ${String(env.T3CODE_PORT)}, web port ${String(env.PORT)}`,

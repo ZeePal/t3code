@@ -60,6 +60,7 @@ interface PersistentThreadTerminalDrawerProps {
   splitVerticalShortcutLabel: string | undefined;
   newShortcutLabel: string | undefined;
   closeShortcutLabel: string | undefined;
+  zoomShortcutLabel: string | undefined;
   keybindings: ResolvedKeybindingsConfig;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
 }
@@ -76,6 +77,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   splitVerticalShortcutLabel,
   newShortcutLabel,
   closeShortcutLabel,
+  zoomShortcutLabel,
   keybindings,
   onAddTerminalContext,
 }: PersistentThreadTerminalDrawerProps) {
@@ -132,6 +134,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     (session) => session.target.terminalId,
   );
   const storeSetTerminalHeight = useTerminalUiStateStore((state) => state.setTerminalHeight);
+  const storeToggleTerminalZoom = useTerminalUiStateStore((state) => state.toggleTerminalZoom);
   const storeSplitTerminal = useTerminalUiStateStore((state) => state.splitTerminal);
   const storeSplitTerminalVertical = useTerminalUiStateStore(
     (state) => state.splitTerminalVertical,
@@ -165,6 +168,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
 
   const setTerminalHeight = (height: number) => {
     storeSetTerminalHeight(threadRef, height);
+  };
+  const toggleTerminalZoom = () => {
+    storeToggleTerminalZoom(threadRef);
   };
 
   const launchDrawerTerminal = (place: (terminalId: string) => void) => {
@@ -231,6 +237,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             runtimeEnv={runtimeEnv}
             visible={visible}
             height={terminalUiState.terminalHeight}
+            zoomed={terminalUiState.terminalZoomed}
             composerHeight={composerHeight}
             // Known-session order is MRU and changes on focus; persisted store order keeps sidebar labels stable.
             terminalIds={
@@ -248,10 +255,12 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             splitVerticalShortcutLabel={visible ? splitVerticalShortcutLabel : undefined}
             newShortcutLabel={visible ? newShortcutLabel : undefined}
             closeShortcutLabel={visible ? closeShortcutLabel : undefined}
+            zoomShortcutLabel={visible ? zoomShortcutLabel : undefined}
             keybindings={keybindings}
             onActiveTerminalChange={activateTerminal}
             onCloseTerminal={closeTerminal}
             onHeightChange={setTerminalHeight}
+            onToggleZoom={toggleTerminalZoom}
             onAddTerminalContext={handleAddTerminalContext}
             terminalLabelsById={terminalLabelsById}
             terminalLaunchLocationsById={terminalLaunchLocationsById}

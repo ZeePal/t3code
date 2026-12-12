@@ -2264,6 +2264,11 @@ export default function ChatView(props: ChatViewProps) {
     "terminal.close",
     terminalShortcutLabelOptions,
   );
+  const zoomTerminalShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "terminal.toggleZoom",
+    terminalShortcutLabelOptions,
+  );
 
   const {
     needsLoadBalancing,
@@ -4855,6 +4860,7 @@ export default function ChatView(props: ChatViewProps) {
             splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
             newShortcutLabel={newTerminalShortcutLabel ?? undefined}
             closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+            zoomShortcutLabel={zoomTerminalShortcutLabel ?? undefined}
             keybindings={keybindings}
             onAddTerminalContext={addTerminalContextToDraftStable}
           />

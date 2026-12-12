@@ -377,6 +377,46 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         }).pipe(Effect.scoped),
       );
 
+      it.effect(
+        "defaults dev:desktop outside a worktree to ~/.t3/dev so state lives in userdata",
+        () =>
+          Effect.gen(function* () {
+            const path = yield* Path.Path;
+            const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-dev-desktop-home-"));
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+            );
+            let captured: Record<string, string | undefined> | undefined;
+            const spawnerLayer = Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                const spawned = command as unknown as {
+                  readonly command: string;
+                  readonly options?: { readonly env?: Record<string, string | undefined> };
+                };
+                if (spawned.command === "vp") {
+                  captured = spawned.options?.env;
+                }
+                return Effect.succeed(mockProcess(0));
+              }),
+            );
+            const home = path.join(dir, "home");
+            yield* runDevRunnerWithInput({
+              ...devServerInput,
+              mode: "dev:desktop",
+              t3Home: undefined,
+            }).pipe(
+              Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
+              Effect.provideService(HostProcess.Platform, "linux"),
+              Effect.provideService(HostProcess.WorkingDirectory, dir),
+              Effect.provideService(HostProcess.HomeDirectory, home),
+              Effect.provideService(HostProcess.Environment, {}),
+              Effect.scoped,
+            );
+            assert.equal(captured?.T3CODE_HOME, path.join(home, ".t3", "dev"));
+          }).pipe(Effect.scoped),
+      );
+
       it.effect("seeds a worktree database from ~/.t3 only when it has none", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;

@@ -16,6 +16,8 @@ import {
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import {
+  Maximize2,
+  Minimize2,
   Plus,
   Square,
   SquareSplitHorizontal,
@@ -78,6 +80,7 @@ import {
   isTerminalSplitShortcut,
   isTerminalSplitVerticalShortcut,
   isTerminalToggleShortcut,
+  isTerminalToggleZoomShortcut,
   isThreadNavigationShortcut,
   terminalDeleteShortcutData,
   terminalNavigationShortcutData,
@@ -90,7 +93,7 @@ import {
 import { readLocalApi } from "~/localApi";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "~/lib/terminalCloseConfirm";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, usePrimarySettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -123,6 +126,7 @@ import { isPressMove } from "~/lib/pressPointer";
 
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
+const ZOOMED_DRAWER_HEIGHT_RATIO = 0.8;
 
 interface DrawerLayout {
   viewportHeight: number;
@@ -131,11 +135,9 @@ interface DrawerLayout {
   composerHeight?: number;
 }
 
-function resolveTerminalDrawerMaxHeight(input: DrawerLayout): number {
-  const windowCap = Math.max(
-    MIN_DRAWER_HEIGHT,
-    Math.floor(input.viewportHeight * MAX_DRAWER_HEIGHT_RATIO),
-  );
+function resolveTerminalDrawerMaxHeight(input: DrawerLayout, zoomed = false): number {
+  const ratio = zoomed ? ZOOMED_DRAWER_HEIGHT_RATIO : MAX_DRAWER_HEIGHT_RATIO;
+  const windowCap = Math.max(MIN_DRAWER_HEIGHT, Math.floor(input.viewportHeight * ratio));
   if (input.chatColumnHeight === undefined) return windowCap;
   // The composer overlays the timeline, so flex layout cannot reserve its
   // height; without this cap a tall drawer pushes it into the header.
@@ -684,9 +686,13 @@ function TerminalSessionViewport({
       terminal: settings.fontSizeTerminal,
     }),
   );
-  const terminalCopyOnSelection = useClientSettings((settings) => settings.terminalCopyOnSelection);
+  const terminalCopyOnSelection = usePrimarySettings(
+    (settings) => settings.terminalCopyOnSelection,
+  );
+  const terminalScrollOnInput = usePrimarySettings((settings) => settings.terminalScrollOnInput);
   const terminalFontRef = useRef({ family: terminalFontFamily, size: terminalFontSize });
   const terminalCopyOnSelectionRef = useRef(terminalCopyOnSelection);
+  const terminalScrollOnInputRef = useRef(terminalScrollOnInput);
   // Keyed by the launch (see TerminalViewport), so the atom is fixed for this surface.
   const terminalSessionAtom = attachedTerminalSessionAtom(environmentId, {
     threadId,
@@ -788,11 +794,13 @@ function TerminalSessionViewport({
     void terminalRef.current?.setFont(terminalFontOptions(terminalFontFamily, terminalFontSize));
   }, [terminalFontFamily, terminalFontSize]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies copy-on-selection setting changes to the live Ghostty terminal surface
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies terminal behavior setting changes to the live Ghostty terminal surface
   useEffect(() => {
     terminalCopyOnSelectionRef.current = terminalCopyOnSelection;
+    terminalScrollOnInputRef.current = terminalScrollOnInput;
     terminalRef.current?.setCopyOnSelection(terminalCopyOnSelection);
-  }, [terminalCopyOnSelection]);
+    terminalRef.current?.setScrollOnInput(terminalScrollOnInput);
+  }, [terminalCopyOnSelection, terminalScrollOnInput]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates the Ghostty terminal in the mount node and subscribes it to the terminal session
   useEffect(() => {
@@ -812,6 +820,7 @@ function TerminalSessionViewport({
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
         copyOnSelection: terminalCopyOnSelectionRef.current,
+        scrollOnInput: terminalScrollOnInputRef.current,
         onData: (data) => handleData(data),
         onBinary: (data) =>
           void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "binary"),
@@ -849,6 +858,7 @@ function TerminalSessionViewport({
         void terminal.setFont(terminalFontOptions(currentFont.family, currentFont.size));
       }
       terminal.setCopyOnSelection(terminalCopyOnSelectionRef.current);
+      terminal.setScrollOnInput(terminalScrollOnInputRef.current);
       const latestSession = readTerminalSession();
       terminal.setSharedGrid(latestSession.grid);
       const initialOutput = readTerminalOutputUpdate(
@@ -1204,6 +1214,7 @@ function TerminalSessionViewport({
         }
         if (
           isTerminalToggleShortcut(event, currentKeybindings, options) ||
+          isTerminalToggleZoomShortcut(event, currentKeybindings, options) ||
           isTerminalSplitShortcut(event, currentKeybindings, options) ||
           isTerminalSplitVerticalShortcut(event, currentKeybindings, options) ||
           isTerminalNewShortcut(event, currentKeybindings, options) ||
@@ -1496,6 +1507,7 @@ interface ThreadTerminalDrawerProps {
   runtimeEnv?: Record<string, string>;
   visible?: boolean;
   height: number;
+  zoomed?: boolean;
   /** Space the chat column keeps for the composer overlay; only read in drawer mode. */
   composerHeight?: number;
   terminalIds: string[];
@@ -1511,9 +1523,11 @@ interface ThreadTerminalDrawerProps {
   splitVerticalShortcutLabel?: string | undefined;
   newShortcutLabel?: string | undefined;
   closeShortcutLabel?: string | undefined;
+  zoomShortcutLabel?: string | undefined;
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   onHeightChange: (height: number) => void;
+  onToggleZoom?: () => void;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
   keybindings: ResolvedKeybindingsConfig;
   terminalLabelsById?: ReadonlyMap<string, string>;
@@ -1772,6 +1786,7 @@ export default function ThreadTerminalDrawer({
   runtimeEnv,
   visible = true,
   height,
+  zoomed = false,
   composerHeight = 0,
   terminalIds,
   activeTerminalId,
@@ -1786,9 +1801,11 @@ export default function ThreadTerminalDrawer({
   splitVerticalShortcutLabel,
   newShortcutLabel,
   closeShortcutLabel,
+  zoomShortcutLabel,
   onActiveTerminalChange,
   onCloseTerminal,
   onHeightChange,
+  onToggleZoom,
   onAddTerminalContext,
   keybindings,
   terminalLabelsById,
@@ -1807,8 +1824,13 @@ export default function ThreadTerminalDrawer({
   );
   const drawerRef = useRef<HTMLElement | null>(null);
   const [drawerLayout, setDrawerLayout] = useState(() => readDrawerLayout(null));
-  const maxDrawerHeight = resolveTerminalDrawerMaxHeight({ ...drawerLayout, composerHeight });
-  const drawerHeight = clampDrawerHeight(height, maxDrawerHeight);
+  const maxDrawerHeight = resolveTerminalDrawerMaxHeight(
+    { ...drawerLayout, composerHeight },
+    zoomed,
+  );
+  const drawerHeight = zoomed
+    ? Math.max(MIN_DRAWER_HEIGHT, maxDrawerHeight)
+    : clampDrawerHeight(height, maxDrawerHeight);
   // A drag only writes the drawer's style; the store hears the height once, at
   // pointerup. The custom property outranks the rendered height while it is set.
   const resizeStateRef = useRef<{
@@ -1986,6 +2008,13 @@ export default function ThreadTerminalDrawer({
       <X className="size-3.25" />
     </TerminalActionButton>
   );
+  const zoomTerminalActionLabel = zoomed
+    ? zoomShortcutLabel
+      ? gt`Restore Terminal Size (${{ shortcut: zoomShortcutLabel }})`
+      : gt`Restore Terminal Size`
+    : zoomShortcutLabel
+      ? gt`Zoom Terminal (${{ shortcut: zoomShortcutLabel }})`
+      : gt`Zoom Terminal`;
   const onSplitTerminalAction = () => {
     if (!canOperateTerminal || hasReachedSplitLimit) return;
     onSplitTerminal();
@@ -2047,7 +2076,11 @@ export default function ThreadTerminalDrawer({
     resizeState.drawer?.style.removeProperty(DRAG_HEIGHT_PROPERTY);
     // A drag that ends where it started keeps the stored preference, which may
     // be taller than the capped height the drag started from.
-    if (resizeState.height === resizeState.startHeight || resizeState.height === height) return;
+    if (
+      resizeState.height === resizeState.startHeight ||
+      (!zoomed && resizeState.height === height)
+    )
+      return;
     onHeightChange(resizeState.height);
   };
 
@@ -2068,7 +2101,7 @@ export default function ThreadTerminalDrawer({
       if (resizeState) {
         const liveHeight = clampDrawerHeight(
           resizeState.height,
-          resolveTerminalDrawerMaxHeight({ ...layout, composerHeight }),
+          resolveTerminalDrawerMaxHeight({ ...layout, composerHeight }, zoomed),
         );
         if (liveHeight !== resizeState.height) {
           resizeState.height = liveHeight;
@@ -2161,6 +2194,22 @@ export default function ThreadTerminalDrawer({
 
       {!hasTerminalSidebar && (
         <FloatingTerminalToolbar>
+          {!isPanel && onToggleZoom ? (
+            <>
+              <TerminalActionButton
+                className="p-1 text-foreground/90 transition-colors hover:bg-accent"
+                onClick={onToggleZoom}
+                label={zoomTerminalActionLabel}
+              >
+                {zoomed ? (
+                  <Minimize2 className="size-3.25" />
+                ) : (
+                  <Maximize2 className="size-3.25" />
+                )}
+              </TerminalActionButton>
+              <div className="h-4 w-px bg-border/80" />
+            </>
+          ) : null}
           <TerminalActionButton
             disabled={!canOperateTerminal}
             className={`p-1 text-foreground/90 transition-colors ${
@@ -2239,9 +2288,22 @@ export default function ThreadTerminalDrawer({
               <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
                 <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
+                  {!isPanel && onToggleZoom ? (
+                    <TerminalActionButton
+                      className="inline-flex h-full items-center px-1 text-foreground/90 transition-colors hover:bg-accent/70"
+                      onClick={onToggleZoom}
+                      label={zoomTerminalActionLabel}
+                    >
+                      {zoomed ? (
+                        <Minimize2 className="size-3.25" />
+                      ) : (
+                        <Maximize2 className="size-3.25" />
+                      )}
+                    </TerminalActionButton>
+                  ) : null}
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
-                    className={`inline-flex h-full items-center px-1 text-foreground/90 transition-colors ${
+                    className={`inline-flex h-full items-center ${!isPanel && onToggleZoom ? "border-l border-border/70 " : ""}px-1 text-foreground/90 transition-colors ${
                       hasReachedSplitLimit
                         ? "cursor-not-allowed opacity-64 hover:bg-transparent"
                         : "hover:bg-accent/70"

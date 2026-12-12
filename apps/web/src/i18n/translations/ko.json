@@ -35738,5 +35738,26 @@
     " available"
   ],
   "839d6c3ef897fe99": "Fork build: rebase onto upstream and rebuild to update.",
-  "258887b177f2f7a6": "Remind in 7 days"
+  "258887b177f2f7a6": "Remind in 7 days",
+  "cc8bd3559f7aac42": [
+    "Restore Terminal Size (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "5eba7460d3ed11f8": "Restore Terminal Size",
+  "af4a3980b51371e6": [
+    "Zoom Terminal (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
+  "6993fef5c96e4488": "Zoom Terminal",
+  "e739d46302ae2e53": "Terminal: Toggle Zoom",
+  "a373a5f67f48d036": "Scroll to bottom on input",
+  "a62f37ec1e62d7bb": "Reset terminal scroll on input to default",
+  "929c69c27e0e03c6": "Automatically scroll to the bottom of the terminal when typing or pasting.",
+  "e4665d967599efd5": "terminal scrollback bottom typing keystroke auto scroll"
 }
