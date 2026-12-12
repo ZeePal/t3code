@@ -77,12 +77,17 @@ describe("storage cleanup settings", () => {
   });
 });
 
-describe("ClientSettings terminal copy on selection", () => {
-  it("defaults copy on selection to disabled", () => {
-    expect(decodeClientSettings({}).terminalCopyOnSelection).toBe(false);
-    expect(decodeClientSettings({ terminalCopyOnSelection: true }).terminalCopyOnSelection).toBe(
+describe("ServerSettings terminal preferences", () => {
+  it("defaults copy on selection and scroll on input to disabled", () => {
+    expect(decodeServerSettings({}).terminalCopyOnSelection).toBe(false);
+    expect(decodeServerSettings({ terminalCopyOnSelection: true }).terminalCopyOnSelection).toBe(
       true,
     );
+    expect(decodeServerSettings({}).terminalScrollOnInput).toBe(false);
+    expect(decodeServerSettings({ terminalScrollOnInput: true }).terminalScrollOnInput).toBe(true);
+    expect(
+      decodeServerSettingsPatch({ terminalCopyOnSelection: true, terminalScrollOnInput: true }),
+    ).toEqual({ terminalCopyOnSelection: true, terminalScrollOnInput: true });
   });
 });
 describe("ServerSettings secret providers", () => {

@@ -9,7 +9,14 @@ Locally built fork packages omit `app-update.yml` (no publish feed), which norma
 - Never downloads or installs upstream binaries; clicking opens the GitHub release page so the fork can be rebased and rebuilt.
 - Includes a **Remind in 7 days** snooze (persisted as `updateSnoozedUntil` in desktop settings) with **Unsnooze** available in Settings → About.
 
-## Terminal Copy-on-Selection & Focus Shortcuts
+## Terminal Customizations
 
-- **Copy on selection**: Ghostty terminal setting to copy selected text to clipboard automatically.
+- **Copy on selection (`terminalCopyOnSelection`)**: Ghostty terminal setting to copy selected text to clipboard automatically. Persisted in `settings.json` (`ServerSettings`), defaults to `false`.
+- **Scroll to bottom on input (`terminalScrollOnInput`)**: Ghostty terminal setting to snap back to the bottom of scrollback when typing or pasting while scrolled up. Persisted in `settings.json` (`ServerSettings`), defaults to `false`.
+- **Terminal zoom (`terminal.toggleZoom`)**: Toggles the bottom terminal drawer between an 80% zoomed height (capped to keep the composer and header visible) and its previous/default height. Bound by default to `mod+alt+z` when `terminalOpen`, with a toolbar toggle button and customizable keybinding in Settings. Dragging the resize handle exits zoom and saves the dragged height.
 - **Focus shortcuts**: Added `terminal.focus` and `composer.focus` keybinding commands with Settings labels.
+
+## Dev Environment & Refresh
+
+- **`dev:desktop` home layout**: Outside a linked worktree (and without `--home-dir`/`T3CODE_HOME`), `vp run dev:desktop` defaults `T3CODE_HOME` to `~/.t3/dev`, placing runtime state in `~/.t3/dev/userdata/` to mirror release `~/.t3/userdata/` subfolder layout.
+- **`vp run refresh-dev-env`**: Runs `migrate-dev-db` against `~/.t3/dev` (or `--base-dir`) and copies `settings.json`, `client-settings.json`, and `keybindings.json` from `~/.t3/userdata/` into `<base-dir>/userdata/` as isolated files (refuses to target `~/.t3`).

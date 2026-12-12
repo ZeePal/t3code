@@ -1058,6 +1058,30 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(execCommand).toHaveBeenCalledWith("copy");
   });
 
+  it("scrolls back to the bottom on typing only when scrollOnInput is enabled", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    surface.write(Array.from({ length: 40 }, (_, index) => `line ${index}`).join("\r\n"));
+    harness.flushFrame();
+    expect(surface.isAtBottom()).toBe(true);
+
+    // Scroll up into scrollback history.
+    key(surface, "PageUp", "PageUp", { shiftKey: true });
+    expect(surface.isAtBottom()).toBe(false);
+
+    // Disabled by default: typing keeps the viewport scrolled up.
+    key(surface, "a", "KeyA");
+    expect(surface.isAtBottom()).toBe(false);
+    expect(harness.onData).toHaveBeenLastCalledWith("a");
+
+    // Enable live: typing snaps the viewport back to the bottom.
+    surface.setScrollOnInput(true);
+    key(surface, "b", "KeyB");
+    expect(surface.isAtBottom()).toBe(true);
+    expect(harness.onData).toHaveBeenLastCalledWith("b");
+  });
+
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
     const harness = createHarness();
     const surface = await harness.create();
