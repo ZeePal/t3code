@@ -694,6 +694,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.terminalCopyOnSelection !== DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection
       ? [gt`Copy on selection`]
       : []),
+    ...(settings.terminalScrollOnInput !== DEFAULT_UNIFIED_SETTINGS.terminalScrollOnInput
+      ? [gt`Scroll to bottom on input`]
+      : []),
     ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
       ? [gt`Delete confirmation`]
       : []),
@@ -812,6 +815,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       terminalCopyOnSelection: DEFAULT_UNIFIED_SETTINGS.terminalCopyOnSelection,
+      terminalScrollOnInput: DEFAULT_UNIFIED_SETTINGS.terminalScrollOnInput,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
@@ -1221,6 +1225,33 @@ export function GeneralSettingsPanel() {
                 updateSettings({ terminalCopyOnSelection: Boolean(checked) })
               }
               aria-label={gt`Copy on selection`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("terminal-scroll-on-input")}
+          description={
+            <T>Automatically scroll to the bottom of the terminal when typing or pasting.</T>
+          }
+          resetAction={
+            settings.terminalScrollOnInput !== DEFAULT_UNIFIED_SETTINGS.terminalScrollOnInput ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset terminal scroll on input to default`}
+                onClick={() =>
+                  updateSettings({
+                    terminalScrollOnInput: DEFAULT_UNIFIED_SETTINGS.terminalScrollOnInput,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.terminalScrollOnInput}
+              onCheckedChange={(checked) =>
+                updateSettings({ terminalScrollOnInput: Boolean(checked) })
+              }
+              aria-label={gt`Scroll to bottom on input`}
             />
           }
         />

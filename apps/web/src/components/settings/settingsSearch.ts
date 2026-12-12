@@ -1017,6 +1017,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("terminal clipboard highlight drag auto copy select")],
   },
   {
+    id: "terminal-scroll-on-input",
+    title: msg("Scroll to bottom on input"),
+    to: "/settings/general",
+    searchTerms: [msg("terminal scrollback bottom typing keystroke auto scroll")],
+  },
+  {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "/settings/general",

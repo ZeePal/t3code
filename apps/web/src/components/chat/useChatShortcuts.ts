@@ -179,7 +179,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle";
+      command === "terminal.toggle" ||
+      command === "terminal.toggleZoom";
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     // Escape dismisses any open layer, the narrow right panel sheet included, before it stops.
     if (

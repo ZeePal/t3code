@@ -135,4 +135,27 @@ describe("terminalUiStateStore actions", () => {
       expect(layout().terminalIds).toEqual([DEFAULT_THREAD_TERMINAL_ID]);
     },
   );
+
+  it("toggles terminal zoom without losing saved height and exits zoom on manual resize", () => {
+    const store = useTerminalUiStateStore.getState();
+    store.setTerminalOpen(THREAD_REF, true);
+    store.setTerminalHeight(THREAD_REF, 360);
+    expect(layout().terminalZoomed).toBe(false);
+    expect(layout().terminalHeight).toBe(360);
+
+    store.toggleTerminalZoom(THREAD_REF);
+    expect(layout().terminalZoomed).toBe(true);
+    expect(layout().terminalHeight).toBe(360);
+
+    store.toggleTerminalZoom(THREAD_REF);
+    expect(layout().terminalZoomed).toBe(false);
+    expect(layout().terminalHeight).toBe(360);
+
+    store.toggleTerminalZoom(THREAD_REF);
+    expect(layout().terminalZoomed).toBe(true);
+
+    store.setTerminalHeight(THREAD_REF, 420);
+    expect(layout().terminalZoomed).toBe(false);
+    expect(layout().terminalHeight).toBe(420);
+  });
 });

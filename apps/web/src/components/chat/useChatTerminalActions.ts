@@ -117,6 +117,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     LastInvokedScriptByProjectSchema,
   );
   const storeSetTerminalOpen = useTerminalUiStateStore((s) => s.setTerminalOpen);
+  const storeToggleTerminalZoom = useTerminalUiStateStore((s) => s.toggleTerminalZoom);
   const storeEnsureTerminal = useTerminalUiStateStore((state) => state.ensureTerminal);
   const storeSplitTerminal = useTerminalUiStateStore((s) => s.splitTerminal);
   const storeSplitTerminalVertical = useTerminalUiStateStore((s) => s.splitTerminalVertical);
@@ -424,6 +425,10 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       )
         return false;
       toggleTerminalVisibility();
+    },
+    "terminal.toggleZoom": () => {
+      if (!activeThreadRef || !terminalUiState.terminalOpen) return false;
+      storeToggleTerminalZoom(activeThreadRef);
     },
     "terminal.focus": () => {
       if (!activeThreadRef) return false;

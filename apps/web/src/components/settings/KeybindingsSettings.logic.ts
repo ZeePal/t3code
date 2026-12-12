@@ -500,6 +500,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "navigation.back": msg("Navigation: Back"),
   "navigation.forward": msg("Navigation: Forward"),
   "terminal.toggle": msg("Terminal: Toggle"),
+  "terminal.toggleZoom": msg("Terminal: Toggle Zoom"),
   "terminal.focus": msg("Terminal: Focus"),
   "terminal.split": msg("Terminal: Split"),
   "terminal.splitVertical": msg("Terminal: Split Vertical"),
