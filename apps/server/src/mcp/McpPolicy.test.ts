@@ -24,6 +24,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { MCP_TOOL_EXPOSURE_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -81,7 +82,8 @@ const makeProbeServer = (options: {
     ),
   ).pipe(
     Layer.provide(
-      Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+      Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+        issue: () => Effect.die("unused in test"),
         resolve: (token) =>
           Effect.succeed(
             token === "thread-token"
@@ -99,6 +101,10 @@ const makeProbeServer = (options: {
                 }
               : undefined,
           ),
+        touch: () => Effect.void,
+        revokeProviderSession: () => Effect.void,
+        revokeThread: () => Effect.void,
+        revokeAll: Effect.void,
       }),
     ),
     Layer.provide(
@@ -183,8 +189,8 @@ it.layer(NodeServices.layer)("McpPolicy loader and containment", (it) => {
       assert.isFalse(missing.allowOAuth);
       assert.isFalse(missing.allowPeerLinks);
       assert.isFalse(missing.allowEvents);
-      assert.isFalse(missing.allowScratch);
-      assert.isTrue(missing.restrictThreadAccessToLineage);
+      assert.isTrue(missing.allowScratch);
+      assert.isTrue(missing.restrictThreadAccessToGroup);
 
       const emptyFile = path.join(dir, "empty.json");
       yield* fs.writeFileString(emptyFile, "   \n  ");
@@ -224,6 +230,34 @@ it.layer(NodeServices.layer)("McpPolicy loader and containment", (it) => {
       if (badField._tag === "Failure") {
         assert.include(badField.failure.message, "allowedTools");
       }
+      const legacyFieldFile = path.join(dir, "legacy-field.json");
+      yield* fs.writeFileString(
+        legacyFieldFile,
+        JSON.stringify({ version: 1, restrictThreadAccessToLineage: true }),
+      );
+      const legacyField = yield* McpPolicy.loadFromFile(legacyFieldFile).pipe(Effect.result);
+      assert.equal(legacyField._tag, "Failure");
+      if (legacyField._tag === "Failure") {
+        assert.include(legacyField.failure.message, "restrictThreadAccessToLineage");
+      }
+
+      const v16Tools = yield* McpPolicy.fromDocument({
+        version: 1,
+        allowTools: [
+          "t3_thread_group",
+          "t3_thread_handoff",
+          "t3_thread_force_stop",
+          "t3_thread_import",
+          "t3_mcp_servers_read",
+          "t3_mcp_server_update",
+        ],
+      });
+      assert.isTrue(v16Tools.isToolAllowed("t3_thread_group"));
+      assert.isTrue(v16Tools.isToolAllowed("t3_thread_handoff"));
+      assert.isTrue(v16Tools.isToolAllowed("t3_thread_force_stop"));
+      assert.isTrue(v16Tools.isToolAllowed("t3_thread_import"));
+      assert.isTrue(v16Tools.isToolAllowed("t3_mcp_servers_read"));
+      assert.isTrue(v16Tools.isToolAllowed("t3_mcp_server_update"));
     }),
   );
 
@@ -272,24 +306,24 @@ it.layer(NodeServices.layer)("McpPolicy loader and containment", (it) => {
         .pipe(Effect.result);
       assert.equal(symlinkFail._tag, "Failure");
 
-      // Scratch project rejected by default
-      const scratchFail = yield* policy
-        .assertProjectAllowed({ projectId: "proj-1", workspaceRoot: approved, isScratch: true })
-        .pipe(Effect.result);
-      assert.equal(scratchFail._tag, "Failure");
-
-      // Scratch project allowed when allowScratch: true, even when workspaceRoot is outside allowedWorkspaceRoots
-      const scratchAllowedPolicy = yield* McpPolicy.fromDocument({
-        version: 1,
-        allowTools: ["t3_thread_launch"],
-        allowScratch: true,
-        allowedWorkspaceRoots: [approved],
-      });
-      yield* scratchAllowedPolicy.assertProjectAllowed({
+      // Scratch project allowed by default, even when workspaceRoot is outside allowedWorkspaceRoots
+      yield* policy.assertProjectAllowed({
         projectId: "scratch-proj",
         workspaceRoot: path.join(base, "scratch"),
         isScratch: true,
       });
+
+      // Scratch project rejected when allowScratch: false
+      const scratchDeniedPolicy = yield* McpPolicy.fromDocument({
+        version: 1,
+        allowTools: ["t3_thread_launch"],
+        allowScratch: false,
+        allowedWorkspaceRoots: [approved],
+      });
+      const scratchFail = yield* scratchDeniedPolicy
+        .assertProjectAllowed({ projectId: "proj-1", workspaceRoot: approved, isScratch: true })
+        .pipe(Effect.result);
+      assert.equal(scratchFail._tag, "Failure");
 
       // Worktree destination inside approved worktree root (not yet created) allowed
       yield* policy.assertWorktreePathAllowed(path.join(worktrees, "new-branch"));
@@ -299,12 +333,6 @@ it.layer(NodeServices.layer)("McpPolicy loader and containment", (it) => {
         .assertWorktreePathAllowed(path.join(worktrees, "..", "outside", "branch"))
         .pipe(Effect.result);
       assert.equal(wtTraversal._tag, "Failure");
-
-      // Launched thread creator tracking
-      yield* policy.recordLaunchedThread("child-1", "parent-1");
-      assert.equal(policy.getLaunchedParent("child-1"), "parent-1");
-      yield* policy.recordLaunchedThread("same", "same");
-      assert.isUndefined(policy.getLaunchedParent("same"));
     }),
   );
 
@@ -739,161 +767,250 @@ it.layer(NodeServices.layer)("McpPolicy hardened path and resource access", (it)
     }),
   );
 
-  it.effect("McpPolicyAccess enforces lineage, project, worktree, and fails closed", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-access-" });
-      const approved = path.join(root, "approved");
-      const forbidden = path.join(root, "forbidden");
-      const worktrees = path.join(root, "worktrees");
-      yield* fs.makeDirectory(approved, { recursive: true });
-      yield* fs.makeDirectory(forbidden, { recursive: true });
-      yield* fs.makeDirectory(worktrees, { recursive: true });
+  it.effect(
+    "McpPolicyAccess enforces grouped threads, drag-out revocation, native subagents, and root containment",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-access-" });
+        const approved = path.join(root, "approved");
+        const forbidden = path.join(root, "forbidden");
+        const worktrees = path.join(root, "worktrees");
+        const scratchRoot = path.join(root, "scratch");
+        const scratchThreadDir = path.join(scratchRoot, "2026-12-13-hi-test-a550b006");
+        yield* fs.makeDirectory(approved, { recursive: true });
+        yield* fs.makeDirectory(forbidden, { recursive: true });
+        yield* fs.makeDirectory(worktrees, { recursive: true });
+        yield* fs.makeDirectory(scratchThreadDir, { recursive: true });
 
-      const allowedProjectId = ProjectId.make("proj-allowed");
-      const forbiddenProjectId = ProjectId.make("proj-forbidden");
-      const callerId = ThreadId.make("thread-caller");
-      const parentId = ThreadId.make("thread-parent");
-      const childId = ThreadId.make("thread-child");
-      const unrelatedId = ThreadId.make("thread-unrelated");
-      const badProjectThreadId = ThreadId.make("thread-bad-project");
-      const badWorktreeThreadId = ThreadId.make("thread-bad-worktree");
+        const allowedProjectId = ProjectId.make("proj-allowed");
+        const forbiddenProjectId = ProjectId.make("proj-forbidden");
+        const scratchProjectId = ProjectId.make("proj-scratch");
+        const callerId = ThreadId.make("thread-caller");
+        const peerId = ThreadId.make("thread-peer");
+        const scratchPeerId = ThreadId.make("thread-scratch-peer");
+        const scratchEscapeId = ThreadId.make("thread-scratch-escape");
+        const parentId = ThreadId.make("thread-parent");
+        const childId = ThreadId.make("thread-child");
+        const grandchildId = ThreadId.make("thread-grandchild");
+        const unrelatedId = ThreadId.make("thread-unrelated");
+        const badProjectThreadId = ThreadId.make("thread-bad-project");
+        const badWorktreeThreadId = ThreadId.make("thread-bad-worktree");
 
-      const makeShell = (
-        id: ThreadId,
-        projectId: ProjectId,
-        parentThreadId: ThreadId | null,
-        worktreePath: string | null = null,
-      ) =>
-        ({
-          id,
-          projectId,
-          worktreePath,
-          lineage: { parentThreadId, relationshipToParent: parentThreadId ? "subagent" : null },
-        }) as unknown as Awaited<
-          ReturnType<
-            (
-              id: ThreadId,
-            ) => Promise<
-              Effect.Success<
-                ReturnType<
-                  ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]
-                >
-              >
-            >
+        const sharedGroup = { id: "grp-1", name: "Group 1" } as const;
+        const otherGroup = { id: "grp-2", name: "Group 2" } as const;
+
+        type MockShell = NonNullable<
+          Effect.Success<
+            ReturnType<ThreadManagementService.ThreadManagementService["Service"]["getThreadShell"]>
           >
         >;
+        const makeShell = (
+          id: ThreadId,
+          projectId: ProjectId,
+          parentThreadId: ThreadId | null,
+          options?: {
+            readonly worktreePath?: string | null;
+            readonly group?: { readonly id: string; readonly name: string } | null;
+          },
+        ) =>
+          ({
+            id,
+            projectId,
+            worktreePath: options?.worktreePath ?? null,
+            group: options?.group ?? null,
+            lineage: { parentThreadId, relationshipToParent: parentThreadId ? "subagent" : null },
+          }) as unknown as MockShell;
 
-      const shells = new Map([
-        [parentId, makeShell(parentId, allowedProjectId, null)],
-        [callerId, makeShell(callerId, allowedProjectId, parentId)],
-        [childId, makeShell(childId, allowedProjectId, callerId)],
-        [unrelatedId, makeShell(unrelatedId, allowedProjectId, null)],
-        [badProjectThreadId, makeShell(badProjectThreadId, forbiddenProjectId, callerId)],
-        [
-          badWorktreeThreadId,
-          makeShell(badWorktreeThreadId, allowedProjectId, callerId, path.join(forbidden, "wt")),
-        ],
-      ]);
+        const shells = new Map<ThreadId, MockShell>([
+          [parentId, makeShell(parentId, allowedProjectId, null)],
+          [callerId, makeShell(callerId, allowedProjectId, parentId, { group: sharedGroup })],
+          [peerId, makeShell(peerId, allowedProjectId, null, { group: sharedGroup })],
+          [
+            scratchPeerId,
+            makeShell(scratchPeerId, scratchProjectId, null, {
+              group: sharedGroup,
+              worktreePath: scratchThreadDir,
+            }),
+          ],
+          [
+            scratchEscapeId,
+            makeShell(scratchEscapeId, scratchProjectId, null, {
+              group: sharedGroup,
+              worktreePath: path.join(forbidden, "escaped-scratch"),
+            }),
+          ],
+          [childId, makeShell(childId, allowedProjectId, callerId)],
+          [grandchildId, makeShell(grandchildId, allowedProjectId, childId)],
+          [unrelatedId, makeShell(unrelatedId, allowedProjectId, null, { group: otherGroup })],
+          [
+            badProjectThreadId,
+            makeShell(badProjectThreadId, forbiddenProjectId, null, { group: sharedGroup }),
+          ],
+          [
+            badWorktreeThreadId,
+            makeShell(badWorktreeThreadId, allowedProjectId, null, {
+              group: sharedGroup,
+              worktreePath: path.join(forbidden, "wt"),
+            }),
+          ],
+        ]);
 
-      const mockThreads = {
-        getThreadShell: (id: ThreadId) => Effect.succeed(shells.get(id) ?? null),
-      } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+        const mockThreads = {
+          getThreadShell: (id: ThreadId) => Effect.succeed(shells.get(id) ?? null),
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
 
-      const mockProjects = {
-        getById: (id: ProjectId) =>
-          Effect.succeed(
-            id === allowedProjectId
-              ? Option.some({ id, workspaceRoot: approved })
-              : id === forbiddenProjectId
-                ? Option.some({ id, workspaceRoot: forbidden })
-                : Option.none(),
-          ),
-      } as unknown as ProjectService.ProjectService["Service"];
+        const mockProjects = {
+          getById: (id: ProjectId) =>
+            Effect.succeed(
+              id === allowedProjectId
+                ? Option.some({ id, workspaceRoot: approved })
+                : id === forbiddenProjectId
+                  ? Option.some({ id, workspaceRoot: forbidden })
+                  : id === scratchProjectId
+                    ? Option.some({ id, workspaceRoot: scratchRoot })
+                    : Option.none(),
+            ),
+        } as unknown as ProjectService.ProjectService["Service"];
 
-      const policy = yield* McpPolicy.fromDocument({
-        version: 1,
-        allowedWorkspaceRoots: [approved],
-        allowedWorktreeRoots: [worktrees],
-        restrictThreadAccessToLineage: true,
-      });
+        const mockManagedFolders = {
+          isScratchProject: (id: ProjectId) => Effect.succeed(id === scratchProjectId),
+        } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"];
 
-      const scope: McpInvocationContext.McpInvocationScope = {
-        environmentId,
-        requestNamespace: "caller-session",
-        thread: {
-          threadId: callerId,
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          providerSessionId: "session-caller",
-        },
-        client: undefined,
-        capabilities: new Set(["orchestration"] as const),
-        issuedAt: 1,
-      };
+        const policy = yield* McpPolicy.fromDocument({
+          version: 1,
+          allowedWorkspaceRoots: [approved],
+          allowedWorktreeRoots: [worktrees],
+          restrictThreadAccessToGroup: true,
+        });
 
-      const withServices = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
-        eff.pipe(
-          Effect.provideService(McpPolicy.McpPolicy, policy),
-          Effect.provideService(ThreadManagementService.ThreadManagementService, mockThreads),
-          Effect.provideService(ProjectService.ProjectService, mockProjects),
+        const makeScope = (
+          threadId: ThreadId,
+          threadGroups: boolean,
+        ): McpInvocationContext.McpInvocationScope => ({
+          environmentId,
+          requestNamespace: `session-${threadId}`,
+          thread: {
+            threadId,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerSessionId: `session-${threadId}`,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"] as const),
+          threadGroups,
+          issuedAt: 1,
+        });
+
+        const callerScope = makeScope(callerId, true);
+        const peerScope = makeScope(peerId, true);
+        const callerGroupsOffScope = makeScope(callerId, false);
+
+        const withServices = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
+          eff.pipe(
+            Effect.provideService(McpPolicy.McpPolicy, policy),
+            Effect.provideService(ThreadManagementService.ThreadManagementService, mockThreads),
+            Effect.provideService(ProjectService.ProjectService, mockProjects),
+            Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, mockManagedFolders),
+          );
+
+        // Self access passes regardless of threadGroups
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(callerId)!),
+        );
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerGroupsOffScope, shells.get(callerId)!),
         );
 
-      // Descendant in allowed project passes
-      yield* withServices(McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(childId)!));
+        // Same group grants bidirectional read & send when threadGroups is enabled
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(peerId)!),
+        );
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(peerScope, shells.get(callerId)!),
+        );
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(peerScope, shells.get(callerId)!, {
+            allowDirectParent: true,
+          }),
+        );
 
-      // Unrelated thread outside lineage is denied
-      const unrelatedResult = yield* withServices(
-        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(unrelatedId)!),
-      ).pipe(Effect.result);
-      assert.isTrue(unrelatedResult._tag === "Failure");
+        // When threadGroups is off, same-group peer fails closed even with stored group metadata
+        const groupsOffPeer = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerGroupsOffScope, shells.get(peerId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(groupsOffPeer._tag === "Failure");
 
-      // Direct parent denied by default, allowed with allowDirectParent
-      const parentDefault = yield* withServices(
-        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(parentId)!),
-      ).pipe(Effect.result);
-      assert.isTrue(parentDefault._tag === "Failure");
-      yield* withServices(
-        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(parentId)!, {
-          allowDirectParent: true,
-        }),
-      );
+        // Dragging peer out of the group dynamically revokes access in both directions
+        shells.set(peerId, makeShell(peerId, allowedProjectId, null, { group: null }));
+        const draggedOutForward = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(peerId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(draggedOutForward._tag === "Failure");
+        const draggedOutReverse = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(peerScope, shells.get(callerId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(draggedOutReverse._tag === "Failure");
 
-      // Descendant in forbidden project is denied
-      const badProjResult = yield* withServices(
-        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(badProjectThreadId)!),
-      ).pipe(Effect.result);
-      assert.isTrue(badProjResult._tag === "Failure");
+        // Dragging peer back into the group dynamically re-grants access
+        shells.set(peerId, makeShell(peerId, allowedProjectId, null, { group: sharedGroup }));
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(peerId)!),
+        );
 
-      // Descendant with worktree outside allowedWorktreeRoots is denied
-      const badWtResult = yield* withServices(
-        McpPolicyAccess.assertPolicyThreadAccess(scope, shells.get(badWorktreeThreadId)!),
-      ).pipe(Effect.result);
-      assert.isTrue(badWtResult._tag === "Failure");
+        // Thread in a different group is denied
+        const unrelatedResult = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(unrelatedId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(unrelatedResult._tag === "Failure");
 
-      // Fails closed when ProjectService is unavailable while McpPolicy is active
-      const missingService = yield* McpPolicyAccess.assertPolicyProjectAllowed(
-        allowedProjectId,
-      ).pipe(Effect.provideService(McpPolicy.McpPolicy, policy), Effect.result);
-      assert.isTrue(missingService._tag === "Failure");
-    }),
-  );
+        // Native subagent lineage passes even when threadGroups is off
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerGroupsOffScope, shells.get(childId)!),
+        );
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerGroupsOffScope, shells.get(grandchildId)!),
+        );
 
-  it.effect("persists launched thread lineage to disk across restarts", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mcp-lineage-" });
-      const lineagePath = yield* McpPolicy.defaultMcpLineagePath(dir);
+        // Direct native parent denied by default, allowed with allowDirectParent (t3_thread_send)
+        const parentDefault = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerGroupsOffScope, shells.get(parentId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(parentDefault._tag === "Failure");
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerGroupsOffScope, shells.get(parentId)!, {
+            allowDirectParent: true,
+          }),
+        );
 
-      const first = yield* McpPolicy.fromDocument({ version: 1 }, undefined, lineagePath);
-      yield* first.recordLaunchedThread("mcp:child-a", "thread-parent");
-      yield* first.recordLaunchedThread("mcp:child-b", "mcp:child-a");
-      assert.isTrue(yield* fs.exists(lineagePath));
+        // Same-group scratch thread with managed scratch folder passes
+        yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(scratchPeerId)!),
+        );
 
-      // Simulate server restart by loading a fresh McpPolicy from the same lineage file
-      const reloaded = yield* McpPolicy.fromDocument({ version: 1 }, undefined, lineagePath);
-      assert.equal(reloaded.getLaunchedParent("mcp:child-a"), "thread-parent");
-      assert.equal(reloaded.getLaunchedParent("mcp:child-b"), "mcp:child-a");
-    }),
+        // Same-group scratch thread with worktreePath outside scratch root is denied
+        const scratchEscapeResult = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(scratchEscapeId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(scratchEscapeResult._tag === "Failure");
+
+        // Same-group thread in forbidden project is denied
+        const badProjResult = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(badProjectThreadId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(badProjResult._tag === "Failure");
+
+        // Same-group thread with worktree outside allowedWorktreeRoots is denied
+        const badWtResult = yield* withServices(
+          McpPolicyAccess.assertPolicyThreadAccess(callerScope, shells.get(badWorktreeThreadId)!),
+        ).pipe(Effect.result);
+        assert.isTrue(badWtResult._tag === "Failure");
+
+        // Fails closed when ProjectService is unavailable while McpPolicy is active
+        const missingService = yield* McpPolicyAccess.assertPolicyProjectAllowed(
+          allowedProjectId,
+        ).pipe(Effect.provideService(McpPolicy.McpPolicy, policy), Effect.result);
+        assert.isTrue(missingService._tag === "Failure");
+      }),
   );
 });

@@ -4,19 +4,22 @@ Custom fork of `pingdotgg/t3code` maintained on the `custom/stable` default bran
 
 ## Customizations
 
-- [MCP Listener, Policy & Dynamic Instructions](./mcp-listener-and-policy.md) — Dedicated bindable `/mcp` HTTP listener, default-deny `mcp-policy.json`, lineage/path hardening, and policy-filtered agent instructions.
+- [MCP Listener, Policy & Dynamic Instructions](./mcp-listener-and-policy.md) — Dedicated bindable `/mcp` HTTP listener, default-deny `mcp-policy.json`, grouped-thread/path hardening, and policy-filtered agent instructions.
 - [Desktop & Web Customizations](./desktop-and-web.md) — Notify-only upstream update checker with 7-day snooze, terminal copy-on-selection & scroll-on-input (`settings.json`), terminal zoom toggle, and terminal/composer focus shortcuts.
 
 ## Branching & Upgrade Process
 
 - `main`: clean mirror of `upstream/main` (never commit or force-push here).
 - `custom/stable`: fork default branch, rebased onto upstream release tags (`vX.Y.Z`).
+- `custom/stable-X.Y.Z`: backup branch created before rebasing `custom/stable` onto a new upstream release (e.g. `custom/stable-0.1.15`).
 
 ### Rebase onto a new upstream release
 
 ```sh
+git branch custom/stable-0.1.15 custom/stable
+git push origin custom/stable-0.1.15
 git fetch upstream --tags
-git rebase --onto v0.1.15 v0.1.14 custom/stable
+git rebase --onto v0.1.16 v0.1.15 custom/stable
 git push --force-with-lease origin custom/stable
 ```
 

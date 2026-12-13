@@ -44,7 +44,7 @@ const THREAD_LINK_TOOLS = [
 ] as const;
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (
+const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   { themeRouting = false }: { readonly themeRouting?: boolean } = {},
 ): ReadonlyArray<string> => [

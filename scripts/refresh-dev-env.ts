@@ -12,6 +12,10 @@ import * as Schema from "effect/Schema";
 import { ChildProcess } from "effect/process";
 
 const CONFIG_FILES = ["settings.json", "client-settings.json", "keybindings.json"] as const;
+const MCP_POLICY_FILE = "mcp-policy.json";
+
+const decodeRawJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodePrettyJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 class RefreshDevEnvError extends Schema.TaggedError<RefreshDevEnvError>()("RefreshDevEnvError", {
   message: Schema.String,
@@ -91,6 +95,119 @@ const copyConfigFile = Effect.fn("refreshDevEnv.copyConfigFile")(function* (
   return true;
 });
 
+const isPathInside = (path: Path.Path, root: string, candidate: string): boolean => {
+  const rel = path.relative(root, candidate);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+const rewriteWorktreeRootForDev = (
+  path: Path.Path,
+  rawRoot: string,
+  sourceHome: string,
+  baseDir: string,
+  homeDir: string,
+): string => {
+  const usedTilde = rawRoot === "~" || rawRoot.startsWith("~/") || rawRoot.startsWith("~\\");
+  const resolved = path.resolve(expandHome(path, rawRoot, homeDir));
+  const resolvedSource = path.resolve(sourceHome);
+  const resolvedBase = path.resolve(baseDir);
+  if (!isPathInside(path, resolvedSource, resolved) || isPathInside(path, resolvedBase, resolved)) {
+    return rawRoot;
+  }
+  const rel = path.relative(resolvedSource, resolved);
+  const rewritten = path.join(resolvedBase, rel);
+  if (usedTilde && isPathInside(path, homeDir, rewritten)) {
+    const homeRel = path.relative(homeDir, rewritten);
+    return homeRel === "" ? "~" : `~/${homeRel.split(path.sep).join("/")}`;
+  }
+  return rewritten;
+};
+
+const rewriteListenerForDev = (listener: Record<string, unknown>): Record<string, unknown> => {
+  const next = { ...listener };
+  let bumpedPort: number | undefined;
+  if (typeof next.port === "number" && Number.isInteger(next.port)) {
+    bumpedPort = next.port + 1;
+    next.port = bumpedPort;
+  }
+  if (typeof next.advertiseUrl === "string") {
+    try {
+      const parsed = new URL(next.advertiseUrl);
+      if (bumpedPort !== undefined) {
+        parsed.port = String(bumpedPort);
+      } else if (parsed.port.length > 0 && /^\d+$/.test(parsed.port)) {
+        parsed.port = String(Number(parsed.port) + 1);
+      }
+      next.advertiseUrl = parsed.toString();
+    } catch {
+      // Leave invalid URLs untouched so McpPolicy surfaces the error on startup.
+    }
+  }
+  return next;
+};
+
+const rewriteMcpPolicyForDev = (
+  path: Path.Path,
+  parsed: unknown,
+  sourceHome: string,
+  baseDir: string,
+  homeDir: string,
+): unknown => {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return parsed;
+  }
+  const next: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
+  if ("restrictThreadAccessToLineage" in next && !("restrictThreadAccessToGroup" in next)) {
+    next.restrictThreadAccessToGroup = next.restrictThreadAccessToLineage;
+    delete next.restrictThreadAccessToLineage;
+  }
+  if (
+    typeof next.listener === "object" &&
+    next.listener !== null &&
+    !Array.isArray(next.listener)
+  ) {
+    next.listener = rewriteListenerForDev(next.listener as Record<string, unknown>);
+  }
+  if (Array.isArray(next.allowedWorktreeRoots)) {
+    next.allowedWorktreeRoots = next.allowedWorktreeRoots.map((entry) =>
+      typeof entry === "string"
+        ? rewriteWorktreeRootForDev(path, entry, sourceHome, baseDir, homeDir)
+        : entry,
+    );
+  }
+  return next;
+};
+
+const copyMcpPolicyForDev = Effect.fn("refreshDevEnv.copyMcpPolicyForDev")(function* (
+  sourcePath: string,
+  targetPath: string,
+  sourceHome: string,
+  baseDir: string,
+  homeDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!(yield* fs.exists(sourcePath))) return false;
+  const raw = yield* fs.readFileString(sourcePath);
+  yield* fs.makeDirectory(path.dirname(targetPath), { recursive: true });
+  yield* fs.remove(targetPath, { force: true });
+  if (raw.trim().length === 0) {
+    yield* fs.writeFileString(targetPath, raw);
+    return true;
+  }
+  const parsed = yield* decodeRawJson(raw).pipe(
+    Effect.mapError(
+      (cause) =>
+        new RefreshDevEnvError({
+          message: `Failed to parse ${sourcePath}: ${cause.message}`,
+        }),
+    ),
+  );
+  const rewritten = rewriteMcpPolicyForDev(path, parsed, sourceHome, baseDir, homeDir);
+  yield* fs.writeFileString(targetPath, encodePrettyJson(rewritten));
+  return true;
+});
+
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -140,6 +257,17 @@ const program = Effect.gen(function* () {
     ) {
       copied.push(fileName);
     }
+  }
+  if (
+    yield* copyMcpPolicyForDev(
+      path.join(sourceStateDir, MCP_POLICY_FILE),
+      path.join(targetStateDir, MCP_POLICY_FILE),
+      sourceHome,
+      baseDir,
+      homeDir,
+    )
+  ) {
+    copied.push(MCP_POLICY_FILE);
   }
 
   yield* Console.log(
