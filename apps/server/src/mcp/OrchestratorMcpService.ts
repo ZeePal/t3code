@@ -147,6 +147,7 @@ import {
   requireThreadScope,
   threadLinkFor,
 } from "./McpInvocationContext.ts";
+import * as McpPolicyAccess from "./McpPolicyAccess.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -1669,72 +1670,35 @@ const make = Effect.gen(function* () {
   const assertPolicyThreadTarget = Effect.fn("OrchestratorMcpService.assertPolicyThreadTarget")(
     function* (target: { readonly projectId: ProjectId; readonly worktreePath: string | null }) {
       if (mcpPolicy === undefined) return;
-      yield* assertPolicyProjectAllowed(target.projectId);
+      const project = yield* requireProject(target.projectId);
+      const isScratch = yield* isScratchProject(target.projectId);
+      yield* mcpPolicy.assertProjectAllowed({
+        projectId: target.projectId,
+        workspaceRoot: project.workspaceRoot,
+        isScratch,
+      });
       if (target.worktreePath !== null) {
-        yield* mcpPolicy.assertWorktreePathAllowed(target.worktreePath, serverConfig?.worktreesDir);
+        yield* mcpPolicy.assertWorktreePathAllowed(
+          target.worktreePath,
+          serverConfig?.worktreesDir,
+          isScratch && mcpPolicy.allowScratch ? [project.workspaceRoot] : undefined,
+        );
       }
     },
   );
 
-  const MAX_LINEAGE_DEPTH = 32;
-
-  const resolvePolicyParentThreadId = Effect.fn(
-    "OrchestratorMcpService.resolvePolicyParentThreadId",
-  )(function* (threadId: ThreadId): Effect.fn.Return<ThreadId | null, OrchestratorMcpFailure> {
-    const shell: OrchestrationV2ThreadShell | null = yield* threadManagement
-      .getThreadShell(threadId)
-      .pipe(Effect.mapError(threadManagementFailure));
-    if (shell?.lineage.parentThreadId != null) {
-      return shell.lineage.parentThreadId;
-    }
-    const recorded = mcpPolicy?.getLaunchedParent(threadId);
-    if (recorded !== undefined) {
-      return ThreadId.make(recorded);
-    }
-    return null;
-  });
-
-  const isDescendantOf = Effect.fn("OrchestratorMcpService.isDescendantOf")(function* (
-    descendantId: ThreadId,
-    ancestorId: ThreadId,
-  ): Effect.fn.Return<boolean, OrchestratorMcpFailure> {
-    const visited = new Set<string>([descendantId]);
-    let cursor: ThreadId | null = descendantId;
-    for (let depth = 0; depth < MAX_LINEAGE_DEPTH && cursor !== null; depth += 1) {
-      const parentId: ThreadId | null = yield* resolvePolicyParentThreadId(cursor);
-      if (parentId === null) return false;
-      if (parentId === ancestorId) return true;
-      if (visited.has(parentId)) return false;
-      visited.add(parentId);
-      cursor = parentId;
-    }
-    return false;
-  });
-
-  const assertThreadInCallerLineage = Effect.fn(
-    "OrchestratorMcpService.assertThreadInCallerLineage",
-  )(function* (
+  const assertThreadInCallerGroup = (
     scope: McpInvocationScope,
     targetThreadId: ThreadId,
-    options?: { readonly allowDirectParent?: boolean },
-  ) {
-    if (mcpPolicy === undefined || !mcpPolicy.restrictThreadAccessToLineage) return;
-    const callerThreadId = scope.thread?.threadId;
-    if (callerThreadId === undefined || callerThreadId === targetThreadId) return;
-    if (yield* isDescendantOf(targetThreadId, callerThreadId)) {
-      return;
-    }
-    if (options?.allowDirectParent === true) {
-      const callerParent = yield* resolvePolicyParentThreadId(callerThreadId);
-      if (callerParent === targetThreadId) {
-        return;
-      }
-    }
-    return yield* failure(
-      "capability_denied",
-      `MCP policy restricts thread access to the caller and its descendant threads; thread '${targetThreadId}' is outside this caller's lineage.`,
+    options?: McpPolicyAccess.ThreadAccessPolicyOptions,
+  ) =>
+    McpPolicyAccess.assertPolicyThreadInCallerGroupWith(
+      threadManagement,
+      mcpPolicy,
+      scope,
+      targetThreadId,
+      options,
     );
-  });
 
   const assertPolicyScheduledTaskAllowed = Effect.fn(
     "OrchestratorMcpService.assertPolicyScheduledTaskAllowed",
@@ -1745,7 +1709,7 @@ const make = Effect.gen(function* () {
     if (mcpPolicy === undefined) return;
     yield* assertPolicyProjectAllowed(task.projectId);
     if (task.threadId !== null) {
-      yield* assertThreadInCallerLineage(scope, task.threadId);
+      yield* assertThreadInCallerGroup(scope, task.threadId);
       const shell = yield* threadManagement
         .getThreadShell(task.threadId)
         .pipe(Effect.mapError(threadManagementFailure));
@@ -4020,12 +3984,30 @@ const make = Effect.gen(function* () {
               request.interactionMode,
             );
             yield* assertTargetEnabledForProject(parent, commandId, target);
-            return { request, index, commandId, threadId, target, runtimeMode, interactionMode };
+            return {
+              request,
+              index,
+              commandId,
+              threadId,
+              isRetryOfAcceptedCreation,
+              target,
+              runtimeMode,
+              interactionMode,
+            };
           }),
         );
         const created = yield* Effect.forEach(
           prepared,
-          ({ request, index, commandId, threadId, target, runtimeMode, interactionMode }) =>
+          ({
+            request,
+            index,
+            commandId,
+            threadId,
+            isRetryOfAcceptedCreation,
+            target,
+            runtimeMode,
+            interactionMode,
+          }) =>
             Effect.gen(function* () {
               const title = threadTitle({
                 parentTitle: parent.thread.title,
@@ -4077,9 +4059,6 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
-              if (mcpPolicy !== undefined) {
-                yield* mcpPolicy.recordLaunchedThread(threadId, scope.thread.threadId);
-              }
               // A receipt can appear after target resolution; use the committed thread's selection.
               const resolvedModelSelection = (yield* threadManagement
                 .getThreadRecords(threadId, [])
@@ -4254,7 +4233,7 @@ const make = Effect.gen(function* () {
         mcpPolicy === undefined
           ? rawCandidates
           : yield* Effect.filter(rawCandidates, (thread) =>
-              assertThreadInCallerLineage(scope, thread.id).pipe(
+              assertThreadInCallerGroup(scope, thread.id).pipe(
                 Effect.andThen(assertPolicyProjectAllowed(thread.projectId)),
                 Effect.isSuccess,
               ),
@@ -4318,7 +4297,7 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadListResult;
     }),
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      yield* assertThreadInCallerLineage(scope, input.threadId);
+      yield* assertThreadInCallerGroup(scope, input.threadId);
       const requestedRunLimit =
         input.runLimit ??
         (input.itemId !== undefined || input.afterPosition !== undefined
@@ -4465,7 +4444,7 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      yield* assertThreadInCallerLineage(scope, input.threadId, { allowDirectParent: true });
+      yield* assertThreadInCallerGroup(scope, input.threadId, { allowDirectParent: true });
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertPolicyThreadTarget(target.thread);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
@@ -4531,7 +4510,7 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
-      yield* assertThreadInCallerLineage(scope, input.threadId);
+      yield* assertThreadInCallerGroup(scope, input.threadId);
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
       yield* assertPolicyThreadTarget(target.thread);
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
@@ -4599,7 +4578,7 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
-      yield* assertThreadInCallerLineage(scope, input.threadId);
+      yield* assertThreadInCallerGroup(scope, input.threadId);
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertPolicyThreadTarget(target.thread);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
@@ -4713,6 +4692,7 @@ const make = Effect.gen(function* () {
         return yield* failure("capability_denied", "Force stop requires an external MCP client.");
       }
       const { limits, target } = yield* loadScopedThread(scope, input.threadId, []);
+      yield* assertPolicyThreadTarget(target.thread);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
       return yield* threadManagement

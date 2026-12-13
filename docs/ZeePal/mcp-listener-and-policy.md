@@ -15,11 +15,17 @@ Supported fields:
 
 - `version`: `1`
 - `allowTools`: explicit list of built-in T3 MCP tool names (hidden and enforced pre-handler)
-- `allowedWorkspaceRoots` / `allowedWorktreeRoots`: canonicalized root paths (`~` expanded; symlink-safe containment, fail-closed on symlink loops/unresolvable paths)
+- `allowedWorkspaceRoots` / `allowedWorktreeRoots`: canonicalized root paths (`~` expanded; symlink-safe containment, fail-closed on symlink loops/unresolvable paths). Managed scratch thread folders under `<baseDir>/scratch/` are automatically approved when `allowScratch` is enabled.
 - `allowedProjectIds`: optional explicit project ID allowlist
-- `allowScratch`: allow targeting scratch projects (default `false`)
+- `allowScratch`: allow targeting managed scratch projects and their `<baseDir>/scratch/` thread folders (default `true`; set `false` to block scratch). Cross-thread scratch access is still gated by `restrictThreadAccessToGroup`.
 - `allowOAuth`, `allowPeerLinks`, `allowEvents`: default `false`
-- `restrictThreadAccessToLineage`: default `true` (parent→child read/send, direct child→parent send; immutable lineage persisted in `<stateDir>/zeepal-mcp-lineage.json`; forced peer-agent attribution prefix on `t3_thread_send`)
+- `restrictThreadAccessToGroup`: default `true`
+  - **Self**: always allowed.
+  - **Same thread group**: when **Settings → Labs → Thread groups** (`threadGroupsEnabled`) is enabled and both caller and target share a non-null `group.id`, grants bidirectional read and send (dragging threads in or out of a group in the sidebar dynamically grants or revokes access). Upstream `SpawnGroup` automatically groups threads spawned via `t3_thread_launch`, `create_threads`, and `thread.fork`.
+  - **Native subagent lineage**: continues allowing native `shell.lineage.parentThreadId` relationships (`delegate_task` parent→descendant access and direct subagent→parent `t3_thread_send`).
+  - **Fail-closed when Labs toggle is off**: when `threadGroupsEnabled` is off, thread-group grants are disabled and access fails closed to self + native subagents.
+  - **Group forgery prevented**: `t3_thread_group` is excluded by default-deny unless explicitly listed in `allowTools`.
+  - **Containment & attribution**: workspace/project/worktree containment (`allowedWorkspaceRoots`, `allowedWorktreeRoots`, `allowedProjectIds`, `allowScratch`) is always enforced alongside group membership, and `t3_thread_send` keeps the forced peer-agent attribution prefix.
 - `listener`: `{ host, port, advertiseUrl }`
 
 Host file reads in `HtmlRender` and MCP tool handlers are also restricted to approved workspace/worktree roots (`McpPolicyAccess`).

@@ -512,6 +512,7 @@ const launchesThread = McpToolAccess.startsThreads(
           yield* mcpPolicy.assertWorktreePathAllowed(
             workspaceStrategy.worktreePath,
             serverConfig?.worktreesDir,
+            isScratch && mcpPolicy.allowScratch ? [project.workspaceRoot] : undefined,
           );
         } else if (workspaceStrategy?.type === "worktree" && serverConfig !== undefined) {
           yield* mcpPolicy.assertWorktreePathAllowed(
@@ -746,9 +747,6 @@ const launchesThread = McpToolAccess.startsThreads(
         }),
       );
       const thread = result.projection.thread;
-      if (mcpPolicy !== undefined && caller !== undefined) {
-        yield* mcpPolicy.recordLaunchedThread(thread.id, caller.id);
-      }
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       // A retry leaves the thread's group to the user. One that raced the first call only
       // shows as resumed.
@@ -862,6 +860,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.worktreePath === undefined
             ? undefined
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
+        const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
+        if (mcpPolicy !== undefined) {
+          yield* assertPolicyProjectAllowed(project);
+          const serverConfig = Option.getOrUndefined(
+            yield* Effect.serviceOption(ServerConfig.ServerConfig),
+          );
+          if (worktreePath !== undefined) {
+            yield* mcpPolicy.assertWorktreePathAllowed(worktreePath, serverConfig?.worktreesDir);
+          } else if (input.bundle !== undefined) {
+            if (serverConfig === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "MCP policy could not verify managed worktree directory.",
+              });
+            }
+            yield* mcpPolicy.assertWorktreePathAllowed(
+              serverConfig.worktreesDir,
+              serverConfig.worktreesDir,
+            );
+          }
+        }
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;

@@ -37,6 +37,7 @@ import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
+import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as McpPolicy from "../mcp/McpPolicy.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
@@ -549,7 +550,11 @@ const make = Effect.gen(function* () {
   const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
-  const extraReadRoots = [config.attachmentsDir, config.browserArtifactsDir];
+  const extraReadRoots = [
+    config.attachmentsDir,
+    config.browserArtifactsDir,
+    ...(mcpPolicy?.allowScratch ? [scratchFolderRoot(config.baseDir, path)] : []),
+  ];
   const assertLocalPathAllowed =
     mcpPolicy === undefined
       ? undefined

@@ -65,7 +65,7 @@ export interface T3CodeOrchestrationOptions {
 }
 
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
-export const t3CodeOrchestrationSections = (
+const t3CodeOrchestrationSections = (
   nativeSubagents = true,
   { themeRouting = false, widgetRouting = false }: T3CodeOrchestrationOptions = {},
 ): ReadonlyArray<string> => [

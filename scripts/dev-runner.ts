@@ -819,7 +819,9 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     (input.t3Home?.trim() || undefined) ??
     worktreeHome ??
     (hostEnvironment.T3CODE_HOME?.trim() || undefined) ??
-    (input.mode === "dev:desktop" ? path.join(yield* DEFAULT_T3_HOME, "dev") : undefined);
+    (input.mode === "dev:desktop"
+      ? path.join(yield* HostProcess.HomeDirectory, ".t3", "dev")
+      : undefined);
   const env = yield* createDevRunnerEnv({
     mode: input.mode,
     baseEnv: hostEnvironment,
