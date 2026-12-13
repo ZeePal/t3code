@@ -349,11 +349,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               creationSource: "mcp",
             })
             .pipe(Effect.mapError(dispatchFailure));
-          const scope = yield* McpInvocationContext.McpInvocationContext;
-          const mcpPolicy = Option.getOrUndefined(yield* Effect.serviceOption(McpPolicy.McpPolicy));
-          if (mcpPolicy !== undefined && scope.thread !== undefined) {
-            yield* mcpPolicy.recordLaunchedThread(targetThreadId, scope.thread.threadId);
-          }
           return { sequence: result.sequence, targetThreadId };
         }),
     ),

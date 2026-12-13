@@ -36,7 +36,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { assertPolicyThreadAccess, type LineagePolicyOptions } from "./McpPolicyAccess.ts";
+import { assertPolicyThreadAccess, type ThreadAccessPolicyOptions } from "./McpPolicyAccess.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
@@ -365,7 +365,7 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   threadId?: ThreadId,
   fields: ReadonlyArray<K> = [],
   filter?: ProjectionRecordFilter,
-  policy?: LineagePolicyOptions,
+  policy?: ThreadAccessPolicyOptions,
 ) {
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
