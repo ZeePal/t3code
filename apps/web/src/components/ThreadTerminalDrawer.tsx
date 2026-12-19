@@ -2204,11 +2204,7 @@ export default function ThreadTerminalDrawer({
                 onClick={onToggleZoom}
                 label={zoomTerminalActionLabel}
               >
-                {zoomed ? (
-                  <Minimize2 className="size-3.25" />
-                ) : (
-                  <Maximize2 className="size-3.25" />
-                )}
+                {zoomed ? <Minimize2 className="size-3.25" /> : <Maximize2 className="size-3.25" />}
               </TerminalActionButton>
               <div className="h-4 w-px bg-border/80" />
             </>
