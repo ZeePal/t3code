@@ -157,5 +157,12 @@ describe("terminalUiStateStore actions", () => {
     store.setTerminalHeight(THREAD_REF, 420);
     expect(layout().terminalZoomed).toBe(false);
     expect(layout().terminalHeight).toBe(420);
+
+    store.setTerminalZoomed(THREAD_REF, true);
+    expect(layout().terminalZoomed).toBe(true);
+    store.setTerminalZoomed(THREAD_REF, true);
+    expect(layout().terminalZoomed).toBe(true);
+    store.setTerminalZoomed(THREAD_REF, false);
+    expect(layout().terminalZoomed).toBe(false);
   });
 });
