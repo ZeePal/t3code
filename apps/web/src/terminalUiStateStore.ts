@@ -367,6 +367,15 @@ function setThreadTerminalHeight(
   return { ...normalized, terminalHeight: height, terminalZoomed: false };
 }
 
+function setThreadTerminalZoomed(
+  state: ThreadTerminalUiState,
+  zoomed: boolean,
+): ThreadTerminalUiState {
+  const normalized = normalizeThreadTerminalUiState(state);
+  if (normalized.terminalZoomed === zoomed) return normalized;
+  return { ...normalized, terminalZoomed: zoomed };
+}
+
 function toggleThreadTerminalZoom(state: ThreadTerminalUiState): ThreadTerminalUiState {
   const normalized = normalizeThreadTerminalUiState(state);
   return { ...normalized, terminalZoomed: !normalized.terminalZoomed };
@@ -604,6 +613,7 @@ interface TerminalUiStateStoreState {
   suppressedTerminalIdsByThreadKey: Record<string, string[]>;
   setTerminalOpen: (threadRef: ScopedThreadRef, open: boolean) => void;
   setTerminalHeight: (threadRef: ScopedThreadRef, height: number) => void;
+  setTerminalZoomed: (threadRef: ScopedThreadRef, zoomed: boolean) => void;
   toggleTerminalZoom: (threadRef: ScopedThreadRef) => void;
   splitTerminal: (threadRef: ScopedThreadRef, terminalId: string) => void;
   splitTerminalVertical: (threadRef: ScopedThreadRef, terminalId: string) => void;
@@ -722,6 +732,8 @@ export const useTerminalUiStateStore = create<TerminalUiStateStoreState>()(
         },
         setTerminalHeight: (threadRef, height) =>
           updateTerminal(threadRef, (state) => setThreadTerminalHeight(state, height)),
+        setTerminalZoomed: (threadRef, zoomed) =>
+          updateTerminal(threadRef, (state) => setThreadTerminalZoomed(state, zoomed)),
         toggleTerminalZoom: (threadRef) =>
           updateTerminal(threadRef, (state) => toggleThreadTerminalZoom(state)),
         splitTerminal: (threadRef, terminalId) =>
