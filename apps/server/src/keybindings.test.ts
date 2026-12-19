@@ -583,4 +583,33 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.equal(persistedRaw, "{ not-json");
     }).pipe(Effect.provide(layerKeybindings())),
   );
+
+  it.effect(
+    "migrates persisted default terminal.toggleZoom rule once without overriding later edits",
+    () =>
+      Effect.gen(function* () {
+        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          { key: "mod+alt+z", command: "terminal.toggleZoom", when: "terminalOpen" },
+        ]);
+
+        const keybindings = yield* Keybindings.Keybindings;
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+        const migrated = yield* readKeybindingsConfig(keybindingsConfigPath);
+        const migratedZoom = migrated.find((entry) => entry.command === "terminal.toggleZoom");
+        assert.deepEqual(migratedZoom, { key: "mod+alt+z", command: "terminal.toggleZoom" });
+
+        // User explicitly re-adds when: "terminalOpen"; subsequent startup must preserve it.
+        yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          { key: "mod+alt+z", command: "terminal.toggleZoom", when: "terminalOpen" },
+        ]);
+        yield* keybindings.syncDefaultKeybindingsOnStartup;
+        const preserved = yield* readKeybindingsConfig(keybindingsConfigPath);
+        assert.deepEqual(
+          preserved.find((entry) => entry.command === "terminal.toggleZoom"),
+          { key: "mod+alt+z", command: "terminal.toggleZoom", when: "terminalOpen" },
+        );
+      }).pipe(Effect.provide(layerKeybindings())),
+  );
 });

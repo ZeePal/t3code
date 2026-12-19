@@ -120,6 +120,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     LastInvokedScriptByProjectSchema,
   );
   const storeSetTerminalOpen = useTerminalUiStateStore((s) => s.setTerminalOpen);
+  const storeSetTerminalZoomed = useTerminalUiStateStore((s) => s.setTerminalZoomed);
   const storeToggleTerminalZoom = useTerminalUiStateStore((s) => s.toggleTerminalZoom);
   const storeEnsureTerminal = useTerminalUiStateStore((state) => state.ensureTerminal);
   const storeSplitTerminal = useTerminalUiStateStore((s) => s.splitTerminal);
@@ -149,16 +150,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     focusActiveDrawerTerminal(activeThreadRef);
   };
   const setTerminalOpenStable = useStableCallback(setTerminalOpen);
-  const toggleTerminalVisibility = () => {
-    if (!activeThreadRef) return;
-    const nextOpen = !terminalUiState.terminalOpen;
-    if (
-      nextOpen &&
-      !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
-      !hasTerminalWriteAccess()
-    )
-      return;
-    if (nextOpen && hasTerminalWriteAccess() && terminalUiState.terminalIds.length === 0) {
+  const openTerminalDrawer = (): boolean => {
+    if (!activeThreadRef || !activeProject) return false;
+    if (!readEnvironmentScope(environmentId, AuthTerminalReadScope) && !hasTerminalWriteAccess())
+      return false;
+    if (hasTerminalWriteAccess() && terminalUiState.terminalIds.length === 0) {
       // Server-created setup terminals exist before this client's drawer mounts.
       // Reuse them before allocating a shell from the still-empty UI state.
       // The server lists a closing terminal until its close finishes, which would end the reopen.
@@ -169,15 +165,26 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       if (existingTerminalId !== undefined) {
         storeEnsureTerminal(activeThreadRef, existingTerminalId, { open: true, active: true });
         focusActiveDrawerTerminal(activeThreadRef);
-        return;
+        return true;
       }
-      void terminalActions.launchTerminal({
+      const launched = terminalActions.launchTerminal({
         place: (terminalId) => storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
-      })?.result;
+      });
+      if (!launched) return false;
+      void launched.result;
       focusActiveDrawerTerminal(activeThreadRef);
+      return true;
+    }
+    setTerminalOpen(true);
+    return true;
+  };
+  const toggleTerminalVisibility = () => {
+    if (!activeThreadRef) return;
+    if (!terminalUiState.terminalOpen) {
+      openTerminalDrawer();
       return;
     }
-    setTerminalOpen(nextOpen);
+    setTerminalOpen(false);
   };
   const toggleTerminalVisibilityStable = useStableCallback(toggleTerminalVisibility);
   const splitTerminal = (direction: "horizontal" | "vertical" = "horizontal") => {
@@ -421,16 +428,18 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   // A focused right-panel terminal takes the split/new/close chords; otherwise they act on the drawer.
   const shortcuts = {
     "terminal.toggle": () => {
-      if (
-        !terminalUiState.terminalOpen &&
-        !readEnvironmentScope(environmentId, AuthTerminalReadScope) &&
-        !hasTerminalWriteAccess()
-      )
-        return false;
+      if (!terminalUiState.terminalOpen) {
+        return openTerminalDrawer();
+      }
       toggleTerminalVisibility();
     },
     "terminal.toggleZoom": () => {
-      if (!activeThreadRef || !terminalUiState.terminalOpen) return false;
+      if (!activeThreadRef) return false;
+      if (!terminalUiState.terminalOpen) {
+        if (!openTerminalDrawer()) return false;
+        storeSetTerminalZoomed(activeThreadRef, true);
+        return;
+      }
       storeToggleTerminalZoom(activeThreadRef);
     },
     "terminal.focus": () => {

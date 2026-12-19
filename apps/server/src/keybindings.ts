@@ -146,6 +146,18 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   },
 ];
 
+const DEFAULT_KEYBINDING_UPDATES: ReadonlyArray<{
+  readonly id: string;
+  readonly previous: KeybindingRule;
+  readonly next: KeybindingRule;
+}> = [
+  {
+    id: "terminal.toggleZoom:drop-when-terminalOpen",
+    previous: { key: "mod+alt+z", command: "terminal.toggleZoom", when: "terminalOpen" },
+    next: defaultKeybinding("terminal.toggleZoom", "mod+alt+z"),
+  },
+];
+
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
   if (!parsed) return null;
@@ -511,13 +523,17 @@ const make = Effect.gen(function* () {
       const pendingLateDefaults = LATE_DEFAULT_KEYBINDINGS.filter(
         (late) => !appliedMigrationIds.has(late.id),
       );
+      const pendingDefaultUpdates = DEFAULT_KEYBINDING_UPDATES.filter(
+        (update) => !appliedMigrationIds.has(update.id),
+      );
       const configExists = yield* readConfigExists;
       if (!configExists) {
         yield* writeConfigAtomically(DEFAULT_KEYBINDINGS);
-        if (pendingLateDefaults.length > 0) {
+        if (pendingLateDefaults.length > 0 || pendingDefaultUpdates.length > 0) {
           yield* recordAppliedMigrations([
             ...appliedMigrationIds,
             ...LATE_DEFAULT_KEYBINDINGS.map((late) => late.id),
+            ...DEFAULT_KEYBINDING_UPDATES.map((update) => update.id),
           ]);
         }
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
@@ -536,7 +552,18 @@ const make = Effect.gen(function* () {
         yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
-      const customConfig = runtimeConfig.keybindings;
+      const customConfig = [...runtimeConfig.keybindings];
+      const updatedIndexes = new Set<number>();
+      for (const { previous, next } of pendingDefaultUpdates) {
+        const index = customConfig.findIndex((entry) => isSameKeybindingRule(entry, previous));
+        if (index === -1) continue;
+        const hasConflict = customConfig.some(
+          (entry, entryIndex) => entryIndex !== index && hasSameShortcutContext(entry, next),
+        );
+        if (hasConflict) continue;
+        customConfig[index] = next;
+        updatedIndexes.add(index);
+      }
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       const missingDefaults: KeybindingRule[] = [];
       const shortcutConflictWarnings: Array<{
@@ -616,23 +643,23 @@ const make = Effect.gen(function* () {
       const replacements = matchedDefaults.filter(
         ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
       );
-      if (defaultsToAppend.length > 0 || replacements.length > 0) {
+      if (defaultsToAppend.length > 0 || replacements.length > 0 || updatedIndexes.size > 0) {
         // With no issues every entry decoded, so the written-back raw entries line up by index.
         const updatedConfig = customConfig.map(
           (entry, index) =>
             replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
-            runtimeConfig.entries[index],
+            (updatedIndexes.has(index) ? entry : runtimeConfig.entries[index]),
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
       }
-      const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !late.add || !skippedDefaults.includes(late.add),
-      );
-      if (settledLateDefaults.length > 0) {
-        yield* recordAppliedMigrations([
-          ...appliedMigrationIds,
-          ...settledLateDefaults.map((late) => late.id),
-        ]);
+      const settledMigrationIds = [
+        ...pendingLateDefaults
+          .filter((late) => !late.add || !skippedDefaults.includes(late.add))
+          .map((late) => late.id),
+        ...pendingDefaultUpdates.map((update) => update.id),
+      ];
+      if (settledMigrationIds.length > 0) {
+        yield* recordAppliedMigrations([...appliedMigrationIds, ...settledMigrationIds]);
       }
       yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     }),

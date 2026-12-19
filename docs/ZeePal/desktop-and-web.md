@@ -13,7 +13,7 @@ Locally built fork packages omit `app-update.yml` (no publish feed), which norma
 
 - **Copy on selection (`terminalCopyOnSelection`)**: Ghostty terminal setting to copy selected text to clipboard automatically. Persisted in `settings.json` (`ServerSettings`), defaults to `false`.
 - **Scroll to bottom on input (`terminalScrollOnInput`)**: Ghostty terminal setting to snap back to the bottom of scrollback when typing or pasting while scrolled up. Persisted in `settings.json` (`ServerSettings`), defaults to `false`.
-- **Terminal zoom (`terminal.toggleZoom`)**: Toggles the bottom terminal drawer between an 80% zoomed height (capped to keep the composer and header visible) and its previous/default height. Bound by default to `mod+alt+z` when `terminalOpen`, with a toolbar toggle button and customizable keybinding in Settings. Dragging the resize handle exits zoom and saves the dragged height.
+- **Terminal zoom (`terminal.toggleZoom`)**: Toggles the bottom terminal drawer between an 80% zoomed height (capped to keep the composer and header visible) and its previous/default height. Bound by default to `mod+alt+z`, with a toolbar toggle button and customizable keybinding in Settings. Pressing `mod+alt+z` while the terminal drawer is closed opens and focuses the drawer in zoomed mode. Dragging the resize handle exits zoom and saves the dragged height.
 - **Focus shortcuts**: Added `terminal.focus` and `composer.focus` keybinding commands with Settings labels.
 
 ## Dev Environment & Refresh
