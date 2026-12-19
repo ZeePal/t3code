@@ -1686,7 +1686,8 @@ export const make = Effect.gen(function* () {
       }
 
       const settings = yield* desktopSettings.get;
-      const hasFeedConfig = yield* hasUpdateFeedConfig;
+      const hasFeedConfig =
+        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined;
       const isNotifyOnly =
         !hasFeedConfig &&
         !environment.isDevelopment &&
