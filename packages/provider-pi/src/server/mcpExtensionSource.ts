@@ -1,10 +1,9 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-  t3CodeOrchestrationSections,
+  t3OrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildPullRequestLinkingInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
@@ -16,7 +15,6 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
-export const T3_PI_MCP_INSTRUCTIONS_ENV = "T3_PI_MCP_INSTRUCTIONS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -99,7 +97,12 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 }
 `;
 
-export const PI_T3_MCP_EXTENSION_SOURCE = `\
+export function buildPiT3McpExtensionSource(allowedTools?: ReadonlySet<string>): string {
+  const orchestrationInstructions = t3OrchestrationSections(allowedTools, true).join("\n\n").trim();
+  const delegateOnlyInstructions = t3OrchestrationSections(allowedTools, false).join("\n\n").trim();
+  const pullRequestLinkingInstructions = buildPullRequestLinkingInstructions(allowedTools).trim();
+
+  return `\
 import { stripFrontmatter, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -114,10 +117,9 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
-const MCP_INSTRUCTIONS_ENV = ${JSON.stringify(T3_PI_MCP_INSTRUCTIONS_ENV)};
-const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
-const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationSections(false).join("\n\n"))};
-const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
+const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(orchestrationInstructions)};
+const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(delegateOnlyInstructions)};
+const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(pullRequestLinkingInstructions)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_T3_PREPARED_COMPACTION_COMMAND)};
 const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_T3_COMPACTION_POINT_STATUS)};
@@ -874,13 +876,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const override = process.env[MCP_INSTRUCTIONS_ENV];
     const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
-    const instructions =
-      override !== undefined
-        ? override
-        : orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
-    if (instructions.trim().length === 0) return undefined;
+    const instructions = [
+      orchestration,
+      PULL_REQUEST_LINKING_INSTRUCTIONS,
+      env(BROWSER_TOOLS_ENV) === "1" ? BROWSER_INSTRUCTIONS : "",
+    ]
+      .filter((part) => part.length > 0)
+      .join("\\n\\n");
+    if (instructions.length === 0) return undefined;
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
@@ -891,3 +895,6 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 }
 `;
+}
+
+export const PI_T3_MCP_EXTENSION_SOURCE = buildPiT3McpExtensionSource();

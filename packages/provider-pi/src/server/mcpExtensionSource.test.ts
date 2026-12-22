@@ -141,6 +141,40 @@ describe("Pi orchestration prompt section", () => {
     await start();
     assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(true)[0]!);
   });
+
+  it("filters baked instructions by policy while preserving subagent routing and deny-all", async () => {
+    const allowedTools = new Set(["delegate_task", "t3_thread_read"]);
+    const bridge = await loadMcpBridge({ allowedTools, activatesOnRegistration: true });
+    const sections: Record<string, string> = {};
+    const start = () =>
+      bridge.handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions: { sections } },
+        { ui: { notify: assert.fail } },
+      );
+
+    await start();
+    assert.include(sections.t3_code_orchestration, "`delegate_task`");
+    assert.include(sections.t3_code_orchestration, "`t3_thread_read`");
+    assert.include(
+      sections.t3_code_orchestration,
+      "including when the child uses your provider and model",
+    );
+    assert.notInclude(sections.t3_code_orchestration, "<pull_request_linking>");
+    assert.notInclude(sections.t3_code_orchestration, "schedule_task");
+
+    bridge.restoreActiveTools([...bridge.getActiveTools(), "subagent"]);
+    await start();
+    assert.include(sections.t3_code_orchestration, "use your native tool");
+
+    const denyAll = await loadMcpBridge({ allowedTools: new Set() });
+    const denySections: Record<string, string> = {};
+    const denyResult = await denyAll.handlers.get("before_agent_start")!(
+      { systemPrompt: "base", systemPromptOptions: { sections: denySections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isUndefined(denyResult);
+    assert.isUndefined(denySections.t3_code_orchestration);
+  });
 });
 
 describe("Pi image media types", () => {

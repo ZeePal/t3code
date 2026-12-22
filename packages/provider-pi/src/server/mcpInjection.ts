@@ -4,19 +4,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { hasAllowedPreviewTools } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
-  formatT3OrchestrationInstructions,
-  hasAllowedPreviewTools,
-  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { buildPullRequestLinkingInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import {
+  buildPiT3McpExtensionSource,
   PI_T3_MCP_EXTENSION_FILENAME,
-  PI_T3_MCP_EXTENSION_SOURCE,
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
-  T3_PI_MCP_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -238,19 +232,21 @@ function piT3McpExtensionDestPath(cacheDir: string): string {
 
 export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtension")(function* (
   cacheDir: string,
+  allowedTools?: ReadonlySet<string>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(cacheDir, { recursive: true });
+  const source = buildPiT3McpExtensionSource(allowedTools);
   const dest = piT3McpExtensionDestPath(cacheDir);
   const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-  if (existing !== PI_T3_MCP_EXTENSION_SOURCE) {
+  if (existing !== source) {
     // Concurrent pi launches read this file: stage it in a per-call directory
     // and rename so readers and other writers never see a partial file.
     yield* Effect.scoped(
       Effect.gen(function* () {
         const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
         const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_T3_MCP_EXTENSION_FILENAME}`;
-        yield* fs.writeFileString(staging, PI_T3_MCP_EXTENSION_SOURCE);
+        yield* fs.writeFileString(staging, source);
         yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));
       }),
     );
@@ -310,21 +306,10 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BEARER_ENV];
   delete environment[T3_MCP_BROWSER_TOOLS_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
-  delete environment[T3_PI_MCP_INSTRUCTIONS_ENV];
 
   const hasBrowserTools =
     input.mcpSession?.capabilities?.has("preview") === true &&
     hasAllowedPreviewTools(input.mcpSession.allowedTools);
-  const policyInstructions =
-    hasT3Mcp && input.mcpSession?.allowedTools !== undefined
-      ? [
-          formatT3OrchestrationInstructions(input.mcpSession.allowedTools).trim(),
-          buildPullRequestLinkingInstructions(input.mcpSession.allowedTools),
-          ...(hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-        ]
-          .filter((part) => part.length > 0)
-          .join("\n\n")
-      : undefined;
 
   return {
     args,
@@ -346,9 +331,6 @@ export function buildPiRpcLaunch(input: {
             [T3_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),
-            ...(policyInstructions !== undefined
-              ? { [T3_PI_MCP_INSTRUCTIONS_ENV]: policyInstructions }
-              : {}),
           }
         : {}),
     },
