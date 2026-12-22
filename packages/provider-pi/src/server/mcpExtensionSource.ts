@@ -2,10 +2,9 @@
 import * as NodeFS from "node:fs";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-  t3CodeOrchestrationSections,
+  t3OrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildPullRequestLinkingInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 
@@ -17,7 +16,6 @@ export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
-export const T3_PI_MCP_INSTRUCTIONS_ENV = "T3_PI_MCP_INSTRUCTIONS";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -100,17 +98,16 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 }
 `;
 
-export const piMcpConfig = {
+const buildPiMcpConfig = (allowedTools?: ReadonlySet<string>) => ({
   URL_ENV: T3_MCP_URL_ENV,
   TOKEN_ENV: T3_MCP_BEARER_ENV,
   RUNTIME_MODE_ENV: T3_PI_RUNTIME_MODE_ENV,
   EXTENSION_PATH_ENV: T3_PI_MCP_EXTENSION_PATH_ENV,
   BROWSER_TOOLS_ENV: T3_MCP_BROWSER_TOOLS_ENV,
   BROWSER_INSTRUCTIONS: T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-  MCP_INSTRUCTIONS_ENV: T3_PI_MCP_INSTRUCTIONS_ENV,
-  ORCHESTRATION_INSTRUCTIONS: T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-  DELEGATE_ONLY_INSTRUCTIONS: t3CodeOrchestrationSections(false).join("\n\n"),
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
+  ORCHESTRATION_INSTRUCTIONS: t3OrchestrationSections(allowedTools, true).join("\n\n").trim(),
+  DELEGATE_ONLY_INSTRUCTIONS: t3OrchestrationSections(allowedTools, false).join("\n\n").trim(),
+  PULL_REQUEST_LINKING_INSTRUCTIONS: buildPullRequestLinkingInstructions(allowedTools).trim(),
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,
@@ -120,7 +117,9 @@ export const piMcpConfig = {
   SKILL_MENTION_PATTERN: String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`,
   SKILL_TRAILING_PUNCTUATION: [...SKILL_TRAILING_PUNCTUATION],
   FILE_CHANGE_TOOLS: PI_FILE_CHANGE_TOOLS,
-};
+});
+
+export const piMcpConfig = buildPiMcpConfig();
 
 declare const __T3CODE_PI_MCP_EXTENSION__: string;
 
@@ -130,7 +129,12 @@ const extension =
     : NodeFS.readFileSync(new URL("./mcpExtension.ts", import.meta.url), "utf8");
 
 // Pi loads this file from its cache and resolves its own dependencies.
-export const PI_T3_MCP_EXTENSION_SOURCE = extension.replace(
-  'import { piMcpConfig } from "./mcpExtensionSource.ts";',
-  () => `const piMcpConfig = ${JSON.stringify(piMcpConfig)};`,
-);
+export function buildPiT3McpExtensionSource(allowedTools?: ReadonlySet<string>): string {
+  const config = allowedTools === undefined ? piMcpConfig : buildPiMcpConfig(allowedTools);
+  return extension.replace(
+    'import { piMcpConfig } from "./mcpExtensionSource.ts";',
+    () => `const piMcpConfig = ${JSON.stringify(config)};`,
+  );
+}
+
+export const PI_T3_MCP_EXTENSION_SOURCE = buildPiT3McpExtensionSource();

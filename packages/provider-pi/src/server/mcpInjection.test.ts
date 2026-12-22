@@ -6,7 +6,6 @@ import {
   T3_MCP_BEARER_ENV,
   T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
-  T3_PI_MCP_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
 } from "./mcpExtensionSource.ts";
@@ -111,20 +110,21 @@ describe("pi T3 MCP injection", () => {
 
     const restricted = buildPiRpcLaunch({
       launchArgs: [],
-      environment: { [T3_PI_MCP_INSTRUCTIONS_ENV]: "stale" },
+      environment: {},
       mcpSession: {
         ...mcpSession,
+        capabilities: new Set(["preview" as const]),
         allowedTools: new Set(["delegate_task", "t3_thread_read"]),
       },
       extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
     });
-    const policyInstructions = restricted.env[T3_PI_MCP_INSTRUCTIONS_ENV] ?? "";
-    assert.include(policyInstructions, "`delegate_task`");
-    assert.include(policyInstructions, "`t3_thread_read`");
-    assert.notInclude(policyInstructions, "<pull_request_linking>");
-    assert.notInclude(policyInstructions, "preview_*");
-    assert.notInclude(policyInstructions, "schedule_task");
-    assert.notInclude(policyInstructions, "request_secret");
+    assert.equal(restricted.env[T3_MCP_BROWSER_TOOLS_ENV], "0");
+    assert.deepEqual(Object.keys(restricted.env).toSorted(), [
+      T3_MCP_BEARER_ENV,
+      T3_MCP_BROWSER_TOOLS_ENV,
+      T3_MCP_URL_ENV,
+      T3_PI_MCP_EXTENSION_PATH_ENV,
+    ]);
   });
 
   it("forces tools and user extensions off for unattended text generation", () => {
@@ -222,6 +222,24 @@ describe("materializePiT3McpExtension", () => {
       yield* Fiber.join(writer);
       yield* Fiber.interrupt(reader);
       expect(anomalies).toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("materializes policy-filtered instructions into the standard extension path", () =>
+    Effect.gen(function* () {
+      const fs = yield* NodeFS.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pi-policy-" });
+      const dest = yield* materializePiT3McpExtension(
+        directory,
+        new Set(["delegate_task", "t3_thread_read"]),
+      );
+      assert.isTrue(dest.endsWith("/pi-t3-mcp-extension.ts"));
+      const source = yield* fs.readFileString(dest);
+      assert.include(source, "`delegate_task`");
+      assert.include(source, "`t3_thread_read`");
+      assert.notInclude(source, "<pull_request_linking>");
+      assert.notInclude(source, "schedule_task");
+      assert.notInclude(source, "request_secret");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
