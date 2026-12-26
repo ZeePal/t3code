@@ -1345,7 +1345,10 @@ const instructionDigest = (text: string) =>
 // Few states exist, so each block is built and hashed once per process instead of on every send.
 const instructionStateDigests = new Map<string, string>();
 const instructionStateDigest = (state: T3AcpInstructionState) => {
-  const key = JSON.stringify(state);
+  const key = JSON.stringify({
+    ...state,
+    allowedTools: state.allowedTools === undefined ? undefined : [...state.allowedTools].toSorted(),
+  });
   let digest = instructionStateDigests.get(key);
   if (digest === undefined) {
     digest = instructionDigest(t3AcpInstructions(state));

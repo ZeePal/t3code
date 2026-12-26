@@ -2266,15 +2266,20 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               mcp !== undefined,
               mcp?.capabilities?.has("device") === true,
               mcp?.capabilities?.has("preview") === true,
+              mcp?.allowedTools,
             ),
-            mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
+            mcp === undefined ||
+            !McpProviderSession.isMcpToolAllowed(mcp.allowedTools, "t3_background_wait")
+              ? undefined
+              : BACKGROUND_WAIT_INSTRUCTIONS,
             buildRuntimeInstructions({
               harness: "GitHub Copilot CLI",
               agentFeedback: mcp === undefined ? "off" : agentFeedback,
+              ...(mcp?.allowedTools === undefined ? {} : { allowedTools: mcp.allowedTools }),
               runtimePolicy: policy,
             }),
           ]
-            .filter((part) => part !== undefined)
+            .filter((part) => part !== undefined && part.length > 0)
             .join("\n\n"),
         };
         const configKey = sessionConfigKey(config);

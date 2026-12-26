@@ -1199,7 +1199,7 @@ const layerDedicatedMcpHttpServer = Layer.unwrap(
         port,
         gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
       },
-    ).pipe(Layer.merge(layerSpawner));
+    );
     return Layer.effectContext(
       Effect.gen(function* () {
         const server = yield* HttpServer.HttpServer;
